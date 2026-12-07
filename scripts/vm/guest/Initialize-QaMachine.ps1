@@ -10,6 +10,7 @@ for you in a local Hyper-V VM.
 
 The script:
 - installs and starts OpenSSH Server and authorizes the host's public key,
+- in a Hyper-V VM, allows SSH from the local subnet on every network type,
 - keeps the desktop of the current user awake and unlocked, without screen
   saver or notifications,
 - with -AutoLogonPassword, logs the current user on automatically at every
@@ -56,15 +57,20 @@ if ($Hypervisor -eq 'Auto') {
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $domain, $userName = $identity.Name.Split('\', 2)
 
+# First, because installing OpenSSH Server can take many minutes, and an update
+# that restarts the machine would interrupt it.
+if ($DisableAutomaticUpdates) {
+    Disable-QaAutomaticUpdates
+}
+
 Enable-QaOpenSsh -AuthorizedKeys @($AuthorizedKey)
+if ($Hypervisor -eq 'HyperV') {
+    Enable-QaHyperVSshAccess
+}
 Set-QaDesktopSession
 
 if ($AutoLogonPassword) {
     Enable-QaAutoLogon -UserName $userName -Domain $domain -Password $AutoLogonPassword
-}
-
-if ($DisableAutomaticUpdates) {
-    Disable-QaAutomaticUpdates
 }
 
 if ($Hypervisor -ne 'None') {

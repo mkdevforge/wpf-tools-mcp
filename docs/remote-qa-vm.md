@@ -11,7 +11,7 @@ The scripts in `scripts/vm` support three kinds of QA machine:
 | Kind | Create or register | Shared folder | Reset |
 |---|---|---|---|
 | VMware VM | `New-WpfQaVm.ps1` creates it | VMware shared folder on the host | Snapshot `clean` |
-| Hyper-V VM | `Register-WpfQaMachine.ps1 -HyperVVmName` | SMB share on the VM | Checkpoint `wpf-qa-clean`, or a restart |
+| Hyper-V VM | `New-WpfQaHyperVVm.ps1` creates it, or `Register-WpfQaMachine.ps1 -HyperVVmName` | SMB share on the VM | Checkpoint `wpf-qa-clean`, or a restart |
 | Remote machine | `Register-WpfQaMachine.ps1 -ComputerName` | SMB share on the machine | A restart |
 
 All scripts need PowerShell 7.3 or later on the host and a Release build of
@@ -68,6 +68,35 @@ to change them, and `-CpuCount`, `-MemoryMB`, and `-DiskGB` to change the size.
 If the script stops while it waits, run it again with the same `-VmDirectory`
 and `-Resume`.
 
+## Create a Hyper-V VM
+
+This needs Windows Pro, Enterprise, or Education with Hyper-V turned on, and a
+Windows 11 ISO. Run the script in an elevated PowerShell:
+
+```powershell
+./scripts/vm/New-WpfQaHyperVVm.ps1 -IsoPath D:\iso\Win11_Enterprise_Eval.iso -VmDirectory D:\VMs\wpf-qa-hv
+```
+
+The default name is `wpf-qa-hv`. The script needs no input after it starts. It:
+
+1. Creates a virtual disk and applies the Windows image from the ISO to it.
+   Windows Setup does not run.
+2. Creates a generation 2 VM with 4 vCPUs, 8 GB RAM, an 80 GB disk, Secure
+   Boot, and standard checkpoints on the Default Switch.
+3. Starts the VM and waits for the first logon of the QA user. Windows can
+   install updates before this logon, which takes 10 minutes or more.
+4. Installs the .NET 8 SDK.
+5. Registers the VM with automatic logon and without automatic updates (see
+   the next section), and restarts it.
+6. Installs the MCP server and takes the checkpoint `wpf-qa-clean`. Use
+   `-SkipServer` to create the VM without the server.
+
+If the ISO has more than one Windows edition, select one with `-ImageIndex`.
+If the script stops after it created the VM, run it again with `-Resume`.
+
+`Install-WpfQaServer.ps1` and `Reset-WpfQaVm.ps1` also need an elevated
+PowerShell for a Hyper-V VM, or a user in the group Hyper-V Administrators.
+
 ## Register a Hyper-V VM or another machine
 
 Use an existing Windows 10 or 11 machine, for example a Hyper-V VM with a GPU
@@ -95,6 +124,13 @@ local account and `DOMAIN\user` for a domain account. It:
 2. Creates an SSH key (`~/.ssh/wpf-tools-qa_ed25519`) if none exists.
 3. Prepares the machine with `scripts/vm/guest/Initialize-QaMachine.ps1`:
    - It installs OpenSSH Server and authorizes the SSH key.
+   - In a Hyper-V VM, it allows SSH from the local subnet on every network
+     type. Windows treats the Default Switch as a public network, where its own
+     SSH rule does not apply. On an external switch, the local subnet is your
+     real network.
+   - On other machines, it does not change the SSH rule of Windows, which can
+     allow only private networks. If SSH is blocked, set the network to private
+     or add a firewall rule for the host.
    - It keeps the desktop of the QA user awake and unlocked, without screen
      saver or notifications.
    - With `-AutoLogon`, it logs the QA user on at every start. Windows keeps
@@ -257,11 +293,12 @@ to 60 seconds.
 
 ## Hyper-V notes
 
-These points come from Microsoft documentation and community reports. They
-are not tested on a Hyper-V host, because the test host has no Hyper-V. The
-Hyper-V commands of the scripts are tested against the Hyper-V PowerShell
-module on a VM that cannot start, and the full Hyper-V flow is tested with
-stand-ins for the Hyper-V commands.
+The scripts are tested on a Windows 11 Pro 26H2 host with a Windows 11
+Enterprise 26H2 VM without a GPU: creation, registration, the server
+installation, and resets with a standard checkpoint and with a restart. A
+checkpoint reset took 33 to 63 seconds, and a restart 43 to 53 seconds. The points
+about GPUs and production checkpoints come from Microsoft documentation and
+community reports, and are not tested.
 
 - Checkpoints: only standard checkpoints keep the running desktop. With
   production checkpoints, a reset starts the VM from the checkpoint, and the

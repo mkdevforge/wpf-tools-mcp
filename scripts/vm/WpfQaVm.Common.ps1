@@ -3,7 +3,8 @@
 #
 # A QA machine is one of these kinds (the "kind" value in vm.json):
 # - vmware: a VM that New-WpfQaVm.ps1 created in VMware Workstation,
-# - hyperv: an existing local Hyper-V VM, registered with Register-WpfQaMachine.ps1,
+# - hyperv: a local Hyper-V VM, created with New-WpfQaHyperVVm.ps1 or registered
+#   with Register-WpfQaMachine.ps1,
 # - remote: any other Windows machine that the host reaches over the network,
 #   registered with Register-WpfQaMachine.ps1.
 
@@ -18,7 +19,7 @@ function Get-QaVmStateDirectory([string] $VmName) {
 function Read-QaMachineInfo([string] $VmName) {
     $path = Join-Path (Get-QaVmStateDirectory $VmName) 'vm.json'
     if (-not (Test-Path -LiteralPath $path)) {
-        throw "No QA machine named '$VmName' was found. Create a VMware VM with New-WpfQaVm.ps1, or register a Hyper-V VM or another machine with Register-WpfQaMachine.ps1."
+        throw "No QA machine named '$VmName' was found. Create a VM with New-WpfQaVm.ps1 (VMware) or New-WpfQaHyperVVm.ps1 (Hyper-V), or register an existing Hyper-V VM or another machine with Register-WpfQaMachine.ps1."
     }
 
     $info = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
@@ -88,6 +89,53 @@ function Wait-Until([scriptblock] $Condition, [TimeSpan] $Timeout, [string] $Des
 
         Start-Sleep -Seconds $IntervalSeconds
     }
+}
+
+# ---------------------------------------------------------------------------
+# New VMs (New-WpfQaVm.ps1 and New-WpfQaHyperVVm.ps1)
+
+function Get-DefaultInputLocale {
+    $tip = Get-WinUserLanguageList |
+        ForEach-Object { $_.InputMethodTips } |
+        Where-Object { $_ -match '^[0-9A-Fa-f]{4}:[0-9A-Fa-f]{8}$' } |
+        Select-Object -First 1
+    if ($tip) { return $tip }
+    return '0409:00000409'
+}
+
+function New-GuestPassword {
+    $alphabet = [char[]]'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+    do {
+        $bytes = [Security.Cryptography.RandomNumberGenerator]::GetBytes(24)
+        $password = -join ($bytes | ForEach-Object { $alphabet[$_ % $alphabet.Length] })
+    } until ($password -cmatch '[A-Z]' -and $password -cmatch '[a-z]' -and $password -match '[0-9]')
+    return $password
+}
+
+function Get-SdkInstaller {
+    $cacheDir = Join-Path $env:LOCALAPPDATA 'WpfToolsMcp\vm-cache'
+    $sdkUrl = 'https://aka.ms/dotnet/8.0/dotnet-sdk-win-x64.exe'
+    New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+    $path = Join-Path $cacheDir 'dotnet-sdk-8-win-x64.exe'
+    $maxAge = [TimeSpan]::FromDays(30)
+    if (-not (Test-Path $path) -or ((Get-Date) - (Get-Item $path).LastWriteTime) -gt $maxAge) {
+        Write-Step "Downloading the .NET 8 SDK installer from $sdkUrl"
+        $partial = "$path.partial"
+        Invoke-WebRequest -Uri $sdkUrl -OutFile $partial -UseBasicParsing
+        Move-Item -Force $partial $path
+    }
+
+    $signature = Get-AuthenticodeSignature -FilePath $path
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+        Remove-Item -Force $path
+        throw "The .NET SDK installer signature is not a valid Microsoft signature ($($signature.Status)). The download was removed."
+    }
+
+    return $path
+}
+
+function ConvertTo-XmlText([string] $Value) {
+    return [Security.SecurityElement]::Escape($Value)
 }
 
 # ---------------------------------------------------------------------------
@@ -548,7 +596,7 @@ function Invoke-McpRequest([Uri] $Url, [string] $Token, [string] $SessionId, [ha
 
     [pscustomobject]@{
         SessionId = "$($response.Headers['Mcp-Session-Id'])"
-        Message = if ($json) { $json | ConvertFrom-Json -Depth 20 } else { $null }
+        Message = if ($json) { $json | ConvertFrom-Json -Depth 100 } else { $null }
     }
 }
 

@@ -780,8 +780,8 @@ still reports as active and unlocked. The check cannot detect this. On a QA
 VM, use the hypervisor's console view, or keep the Remote Desktop window
 restored.
 
-To create a QA VM with VMware Workstation, or to prepare a Hyper-V VM or
-another Windows machine, see [docs/remote-qa-vm.md](docs/remote-qa-vm.md).
+To create a QA VM with VMware Workstation or Hyper-V, or to prepare an existing
+Hyper-V VM or another Windows machine, see [docs/remote-qa-vm.md](docs/remote-qa-vm.md).
 
 ### Virtualized Item Realization
 

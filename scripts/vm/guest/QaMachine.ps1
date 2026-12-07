@@ -87,7 +87,9 @@ function Set-QaTimeSource {
 
     # Hyper-V time synchronization runs through the Windows Time service
     # (VMICTimeProvider), so the service must keep running. After a restore,
-    # the integration service sets the clock itself.
+    # the integration service sets the clock itself. Outside a domain, Windows
+    # starts the service only on demand and stops it again.
+    Set-Service -Name W32Time -StartupType Automatic
     Restart-Service -Name W32Time -ErrorAction SilentlyContinue
 }
 
@@ -140,6 +142,17 @@ function Enable-QaOpenSsh {
     }
 
     Invoke-Native icacls.exe @($keysPath, '/inheritance:r', '/grant', '*S-1-5-32-544:F', '/grant', '*S-1-5-18:F')
+}
+
+# Allows SSH from the local subnet on every network type. Use this only in a
+# Hyper-V VM: Windows treats the Default Switch as a public network, where the
+# SSH rule of Windows does not apply. A physical machine can join networks that
+# are really public, so there the rule of Windows must decide.
+function Enable-QaHyperVSshAccess {
+    if (-not (Get-NetFirewallRule -Name 'WpfToolsMcp-SSH-In-TCP' -ErrorAction SilentlyContinue)) {
+        New-NetFirewallRule -Name 'WpfToolsMcp-SSH-In-TCP' -DisplayName 'WPF Tools MCP QA (SSH)' -Direction Inbound `
+            -Action Allow -Protocol TCP -LocalPort 22 -Profile Any -RemoteAddress LocalSubnet | Out-Null
+    }
 }
 
 function Add-QaLogonType {

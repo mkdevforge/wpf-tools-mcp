@@ -52,6 +52,7 @@ that the host reaches over the network.
    host paths for `launch_app` and output paths.
 4. QA machine scripts. `New-WpfQaVm.ps1` creates a VMware VM with automatic
    logon, no lock screen, no screen saver, and no automatic updates.
+   `New-WpfQaHyperVVm.ps1` does the same for a Hyper-V VM.
    `Register-WpfQaMachine.ps1` prepares an existing Hyper-V VM or another
    machine in the same way. Automatic updates stay on there unless the user
    turns them off. `Install-WpfQaServer.ps1` installs a self-contained server,
@@ -93,7 +94,7 @@ Two parts of the first plan were dropped:
   restarts Windows, which takes about a minute instead of seconds.
 - With GPU partitioning, community reports say that screen captures can be
   black in the console session while `PrintWindow` captures work. This is not
-  tested, because the test host has no Hyper-V.
+  tested, because the test VM has no GPU.
 - Windows Update restarted the VM outside active hours although a user was
   logged on, and the VM did not boot after that update. The VM therefore has
   automatic updates turned off. Create a new VM from a current ISO instead of
