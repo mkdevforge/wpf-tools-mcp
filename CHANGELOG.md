@@ -7,6 +7,8 @@ affect packaging, CI, licensing, or compatibility.
 
 ## [Unreleased]
 
+## [0.1.0-preview.30] - 2026-12-09
+
 - Added `wpf-tools-mcp vm setup --hyper-v-vm <name>` for a Hyper-V VM on the same
   computer. The VM needs no IP address, internet connection, SSH, or shared
   folder. Setup needs administrator rights. MCP clients do not.
@@ -343,7 +345,8 @@ affect packaging, CI, licensing, or compatibility.
 - Restored snapshot tests in CI and fixed package publication to select each
   `.nupkg` file explicitly.
 
-[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.29...HEAD
+[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.30...HEAD
+[0.1.0-preview.30]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.29...v0.1.0-preview.30
 [0.1.0-preview.29]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.28...v0.1.0-preview.29
 [0.1.0-preview.28]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.27...v0.1.0-preview.28
 [0.1.0-preview.27]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.26...v0.1.0-preview.27
