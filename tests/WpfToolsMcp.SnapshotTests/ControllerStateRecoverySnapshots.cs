@@ -1350,7 +1350,7 @@ public sealed class ControllerStateRecoverySnapshots
         try
         {
             return File.Exists(markerPath)
-                ? File.ReadAllLines(markerPath).Where(marker => marker.Length > 0).ToArray()
+                ? MarkerFile.ReadLines(markerPath).Where(marker => marker.Length > 0).ToArray()
                 : Array.Empty<string>();
         }
         catch (IOException)

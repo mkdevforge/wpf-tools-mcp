@@ -394,11 +394,11 @@ public sealed class ToolProfileTests
         Assert.That(GetInputPropertyNames(tools["take_screenshot_sequence"]), Is.EqualTo(
             new[] { "elementId", "frameCount", "intervalMs", "locator", "outputDirectory", "sessionId", "windowHandle" }));
         Assert.That(GetInputPropertyNames(tools["get_visual_tree"]), Is.EqualTo(
-            new[] { "depth", "maxNodes", "root", "sessionId", "visibleOnly", "windowHandle" }));
+            new[] { "depth", "maxNodes", "outline", "root", "sessionId", "visibleOnly", "windowHandle" }));
         Assert.That(GetInputPropertyNames(tools["find_elements"]), Is.EqualTo(
             new[] { "interactiveOnly", "maxResults", "query", "returnFields", "root", "sessionId", "visibleOnly", "windowHandle" }));
         Assert.That(GetInputPropertyNames(tools["get_uia_tree"]), Is.EqualTo(
-            new[] { "depth", "maxNodes", "root", "sessionId", "windowHandle" }));
+            new[] { "depth", "maxNodes", "outline", "root", "sessionId", "windowHandle" }));
         Assert.That(GetInputPropertyNames(tools["get_element_properties"]), Is.EqualTo(
             new[] { "elementId", "locator", "sessionId", "windowHandle" }));
         Assert.That(GetInputPropertyNames(tools["get_uia_locators"]), Is.EqualTo(
