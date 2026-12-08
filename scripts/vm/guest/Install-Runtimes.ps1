@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Installs the .NET 8 runtimes that the WPF Tools MCP server needs, if they are missing.
+Installs the .NET 10 runtimes that the WPF Tools MCP server needs, if they are missing.
 
 .DESCRIPTION
 Setup-WpfQaMachine.ps1 runs this script over SSH, in Windows PowerShell 5.1.
@@ -11,12 +11,12 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $runtimes = @(
-    @{ Name = 'Microsoft.WindowsDesktop.App'; Url = 'https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe' },
-    @{ Name = 'Microsoft.AspNetCore.App'; Url = 'https://aka.ms/dotnet/8.0/aspnetcore-runtime-win-x64.exe' }
+    @{ Name = 'Microsoft.WindowsDesktop.App'; Url = 'https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe' },
+    @{ Name = 'Microsoft.AspNetCore.App'; Url = 'https://aka.ms/dotnet/10.0/aspnetcore-runtime-win-x64.exe' }
 )
 foreach ($runtime in $runtimes) {
-    if (Test-Path -Path (Join-Path $env:ProgramFiles "dotnet\shared\$($runtime.Name)\8.*")) {
-        "$($runtime.Name) 8: present"
+    if (Test-Path -Path (Join-Path $env:ProgramFiles "dotnet\shared\$($runtime.Name)\10.*")) {
+        "$($runtime.Name) 10: present"
         continue
     }
 
@@ -31,5 +31,5 @@ foreach ($runtime in $runtimes) {
 
     $process = Start-Process -FilePath $installer -ArgumentList '/install /quiet /norestart' -Wait -PassThru
     if ($process.ExitCode -notin 0, 3010) { throw "The installer of $($runtime.Name) exited with code $($process.ExitCode)." }
-    "$($runtime.Name) 8: installed"
+    "$($runtime.Name) 10: installed"
 }

@@ -114,12 +114,12 @@ function New-GuestPassword {
 
 function Get-SdkInstaller {
     $cacheDir = Join-Path $env:LOCALAPPDATA 'WpfToolsMcp\vm-cache'
-    $sdkUrl = 'https://aka.ms/dotnet/8.0/dotnet-sdk-win-x64.exe'
+    $sdkUrl = 'https://aka.ms/dotnet/10.0/dotnet-sdk-win-x64.exe'
     New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
-    $path = Join-Path $cacheDir 'dotnet-sdk-8-win-x64.exe'
+    $path = Join-Path $cacheDir 'dotnet-sdk-10-win-x64.exe'
     $maxAge = [TimeSpan]::FromDays(30)
     if (-not (Test-Path $path) -or ((Get-Date) - (Get-Item $path).LastWriteTime) -gt $maxAge) {
-        Write-Step "Downloading the .NET 8 SDK installer from $sdkUrl"
+        Write-Step "Downloading the .NET 10 SDK installer from $sdkUrl"
         $partial = "$path.partial"
         Invoke-WebRequest -Uri $sdkUrl -OutFile $partial -UseBasicParsing
         Move-Item -Force $partial $path

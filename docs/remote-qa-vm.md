@@ -1,16 +1,15 @@
 # QA machines
 
-Use a separate machine for QA runs that use physical input, so that the agent
-does not take over your desktop. The MCP server runs in the desktop session of
-the QA machine. The agent stays on the host and connects to the server over
-HTTP. See [ADR 0003](decisions/0003-remote-qa-in-a-virtual-machine.md) for the
-design.
+Run physical-input QA tests on a separate machine so the agent does not take
+over your desktop. The MCP server runs inside the QA machine's desktop session
+while your agent stays on the host and connects over HTTP. See
+[ADR 0003](decisions/0003-remote-qa-in-a-virtual-machine.md) for the design.
 
-To set up your own VM with the installed tool, see
-[Test your WPF application on a VM](vm-setup-guide.md). This page describes the
-scripts in the repository.
+To set up a VM with the installed global tool, see
+[Test your WPF application on a VM](vm-setup-guide.md). This page covers the
+provisioning scripts in `scripts/vm`.
 
-The scripts in `scripts/vm` support three kinds of QA machine:
+The scripts support three kinds of QA machine:
 
 | Kind | Create or register | Shared folder | Reset |
 |---|---|---|---|
@@ -18,153 +17,161 @@ The scripts in `scripts/vm` support three kinds of QA machine:
 | Hyper-V VM | `New-WpfQaHyperVVm.ps1` creates it, or `Register-WpfQaMachine.ps1 -HyperVVmName` | SMB share on the VM | Checkpoint `wpf-qa-clean`, or a restart |
 | Remote machine | `Register-WpfQaMachine.ps1 -ComputerName` | SMB share on the machine | A restart |
 
-All scripts need PowerShell 7.3 or later on the host and a Release build of
+All scripts require PowerShell 7.3 or later on the host and a Release build of
 the Snoop injector:
 
 ```powershell
 ./scripts/build-snoop.ps1 -Configuration Release
 ```
 
-The scripts keep the state of each machine in
-`%LOCALAPPDATA%\WpfToolsMcp\vms\<Name>`. The default name is `wpf-tools-qa`.
-Give `-VmName <Name>` to `Install-WpfQaServer.ps1` and `Reset-WpfQaVm.ps1` for
-other machines.
+Each machine's state lives under `%LOCALAPPDATA%\WpfToolsMcp\vms\<Name>`. The
+default name is `wpf-tools-qa`. Pass `-VmName <Name>` to
+`Install-WpfQaServer.ps1` and `Reset-WpfQaVm.ps1` for other machines.
 
 ## Create a VMware VM
 
-This needs VMware Workstation Pro and a Windows 11 ISO, for example Windows 11
+This requires VMware Workstation Pro and a Windows 11 ISO, such as Windows 11
 Enterprise Evaluation from the Microsoft Evaluation Center.
 
 ```powershell
 ./scripts/vm/New-WpfQaVm.ps1 -IsoPath D:\iso\Win11_Enterprise_Eval.iso -VmDirectory D:\VMs\wpf-tools-qa
 ```
 
-The script needs no input after it starts. It takes about 20 to 40 minutes. It:
+The script runs unattended for about 20 to 40 minutes:
 
-1. Downloads the .NET 8 SDK installer and checks its Microsoft signature.
-2. Creates an SSH key (`~/.ssh/wpf-tools-qa_ed25519`) if none exists.
-3. Creates the VM: legacy BIOS, 4 vCPUs, 8 GB RAM, an 80 GB NVMe disk, NAT
-   network, and 3D acceleration.
-4. Starts the VM without a window and installs Windows from a generated
-   `autounattend.xml`. The setup checks for a TPM and Secure Boot are skipped.
-   VMware needs VM encryption for a virtual TPM. UEFI boot from the Windows
-   ISO waits for a key press, and VMware has no working command that sends
-   keys to the guest. BIOS boot starts Setup from a blank disk without a
-   prompt. For WPF testing, the firmware type makes no difference.
-5. Runs `scripts/vm/guest/Setup-Guest.ps1` at the first logon. This installs
-   VMware Tools, the .NET 8 SDK, and OpenSSH Server. It also keeps the session
-   logged on, unlocked, and awake. It turns off the screen saver,
-   notifications, and automatic updates. It also turns off the Windows Time
-   service, so that only VMware Tools sets the clock. After a snapshot revert,
-   the Windows Time service set the clock back to the snapshot time.
+1. Downloads the .NET 10 SDK installer and checks its Microsoft signature.
+2. Creates an SSH key at `~/.ssh/wpf-tools-qa_ed25519` if none exists.
+3. Creates the VM with legacy BIOS, 4 vCPUs, 8 GB RAM, an 80 GB NVMe disk, NAT
+   networking, and 3D acceleration.
+4. Starts the VM headless and installs Windows from a generated
+   `autounattend.xml` that skips Windows Setup's TPM and Secure Boot checks.
+   VMware requires VM encryption for a virtual TPM, and UEFI boot from the
+   Windows ISO waits for a keypress that VMware has no working command to send
+   to the guest. BIOS boot starts Setup from a blank disk without prompting and
+   makes no difference for WPF testing.
+5. Runs `scripts/vm/guest/Setup-Guest.ps1` at first logon to install VMware
+   Tools, the .NET 10 SDK, and OpenSSH Server, keep the session logged on,
+   unlocked, and awake, and turn off the screen saver, notifications, and
+   automatic updates. It also disables the Windows Time service so only VMware
+   Tools manages the clock. Otherwise Windows Time resets the clock to the
+   snapshot time after a revert.
 6. Removes the setup media and deletes the setup ISO, which holds the guest
    password.
-7. Starts the VM, checks the guest setup result and SSH access, and sets the
-   resolution to 1920x1080.
-8. Installs the MCP server with `Install-WpfQaServer.ps1` (see below) and takes
-   the snapshot `clean` of the running desktop. Use `-SkipServer` to create
-   the VM without the server.
+7. Starts the VM, checks the guest setup result, sets the display resolution to
+   1920x1080, and verifies SSH access.
+8. Installs the MCP server with `Install-WpfQaServer.ps1` and takes the `clean`
+   snapshot of the running desktop. Pass `-SkipServer` to create the VM without
+   the server.
 
-The VM gets your keyboard layout, regional format, and time zone. Use
+The VM inherits your keyboard layout, regional format, and time zone. Use
 `-InputLocale`, `-UserLocale`, `-TimeZone`, `-ScreenWidth`, and `-ScreenHeight`
-to change them, and `-CpuCount`, `-MemoryMB`, and `-DiskGB` to change the size.
+to override them, and `-CpuCount`, `-MemoryMB`, and `-DiskGB` to change VM size.
 
-If the script stops while it waits, run it again with the same `-VmDirectory`
+If the script stops while waiting, run it again with the same `-VmDirectory`
 and `-Resume`.
 
 ## Create a Hyper-V VM
 
-This needs Windows Pro, Enterprise, or Education with Hyper-V turned on, and a
+This requires Windows Pro, Enterprise, or Education with Hyper-V enabled and a
 Windows 11 ISO. Run the script in an elevated PowerShell:
 
 ```powershell
 ./scripts/vm/New-WpfQaHyperVVm.ps1 -IsoPath D:\iso\Win11_Enterprise_Eval.iso -VmDirectory D:\VMs\wpf-qa-hv
 ```
 
-The default name is `wpf-qa-hv`. The script needs no input after it starts. It:
+The default name is `wpf-qa-hv`. The script runs unattended:
 
-1. Creates a virtual disk and applies the Windows image from the ISO to it.
-   Windows Setup does not run.
-2. Creates a generation 2 VM with 4 vCPUs, 8 GB RAM, an 80 GB disk, Secure
-   Boot, and standard checkpoints on the Default Switch.
-3. Starts the VM and waits for the first logon of the QA user. Windows can
-   install updates before this logon, which takes 10 minutes or more.
-4. Installs the .NET 8 SDK.
-5. Registers the VM with automatic logon and without automatic updates (see
-   the next section), and restarts it.
-6. Installs the MCP server and takes the checkpoint `wpf-qa-clean`. Use
+1. Creates a virtual disk and applies the Windows image from the ISO directly
+   without running Windows Setup.
+2. Creates a generation 2 VM on the Default Switch with 4 vCPUs, 8 GB RAM, an
+   80 GB disk, Secure Boot, and standard checkpoints.
+3. Starts the VM, waits for the QA user's first logon, and deletes the answer
+   file containing the password. Windows can install updates before that logon,
+   which takes 10 minutes or more.
+4. Installs the .NET 10 SDK over PowerShell Direct.
+5. Registers the VM with automatic logon and without automatic updates, then
+   restarts it.
+6. Installs the MCP server and takes the `wpf-qa-clean` checkpoint. Pass
    `-SkipServer` to create the VM without the server.
 
-If the ISO has more than one Windows edition, select one with `-ImageIndex`.
-If the script stops after it created the VM, run it again with `-Resume`.
+If the ISO contains multiple Windows editions, pick one with `-ImageIndex`. If
+the script stops after creating the VM, run it again with `-Resume`.
 
 `Install-WpfQaServer.ps1` and `Reset-WpfQaVm.ps1` also need an elevated
-PowerShell for a Hyper-V VM, or a user in the group Hyper-V Administrators.
+PowerShell for a Hyper-V VM, or an account in the Hyper-V Administrators group.
 
 ## Register a Hyper-V VM or another machine
 
-Use an existing Windows 10 or 11 machine, for example a Hyper-V VM with a GPU
-or a test machine on your network. The QA user must be an administrator of
-the machine. The server drives the desktop of this user, so use a user that
-exists only for QA.
+Use an existing Windows 10 or 11 machine, such as a Hyper-V VM with a GPU or a
+test machine on your network. The QA user must be a local administrator.
+Because the server drives that user's desktop, dedicate the account to QA.
 
-For a Hyper-V VM on this host, run the script in an elevated PowerShell:
+For a Hyper-V VM on the same host, run in an elevated PowerShell:
 
 ```powershell
 ./scripts/vm/Register-WpfQaMachine.ps1 -HyperVVmName 'QA Win11' -Name wpf-qa-hv -AutoLogon
 ```
 
-For another machine:
+For another Windows machine:
 
 ```powershell
 ./scripts/vm/Register-WpfQaMachine.ps1 -ComputerName qa-box.example.com -Name qa-box -AutoLogon
 ```
 
-The script asks for the credential of the QA user. Use `COMPUTER\user` for a
-local account and `DOMAIN\user` for a domain account. It:
+The script asks for the QA user's credential. Enter `COMPUTER\user` for a local
+account or `DOMAIN\user` for a domain account. The script then:
 
-1. Stores the credential so that only your Windows user can read it (DPAPI).
-   The host needs it to open the shared folder on the machine.
-2. Creates an SSH key (`~/.ssh/wpf-tools-qa_ed25519`) if none exists.
+1. Stores the credential encrypted with DPAPI so only your Windows user can
+   read it. The host uses it to open the SMB share on the machine.
+2. Creates an SSH key at `~/.ssh/wpf-tools-qa_ed25519` if none exists.
 3. Prepares the machine with `scripts/vm/guest/Initialize-QaMachine.ps1`:
-   - It installs OpenSSH Server and authorizes the SSH key.
-   - In a Hyper-V VM, it allows SSH from the local subnet on every network
-     type. Windows treats the Default Switch as a public network, where its own
+   - Installs OpenSSH Server and authorizes the SSH key.
+   - On a Hyper-V VM, allows SSH from the local subnet on every network profile.
+     Windows treats the Default Switch as a public network, where its built-in
      SSH rule does not apply. On an external switch, the local subnet is your
      real network.
-   - On other machines, it does not change the SSH rule of Windows, which can
-     allow only private networks. If SSH is blocked, set the network to private
-     or add a firewall rule for the host.
-   - It keeps the desktop of the QA user awake and unlocked, without screen
-     saver or notifications.
-   - With `-AutoLogon`, it logs the QA user on at every start. Windows keeps
-     the password as an LSA secret, not as plain text in the registry.
-   - With `-DisableAutomaticUpdates`, it turns automatic updates off. Do not
-     use this option on a machine that your IT department manages.
-   - In a Hyper-V VM, it turns off Secure Time Seeding. The Windows Time
-     service stays on, because Hyper-V time synchronization uses it.
-4. Checks SSH access and saves the machine details.
+   - Keeps the QA user's desktop awake and unlocked, with no screen saver or
+     notifications.
+   - With `-AutoLogon`, configures automatic logon for the QA user at every
+     boot. Windows stores the password as an LSA secret rather than plain text
+     in the registry.
+   - With `-DisableAutomaticUpdates`, turns off Windows automatic updates. Do
+     not use this option on a machine managed by your IT department.
+   - On a Hyper-V VM, turns off Secure Time Seeding while keeping the Windows
+     Time service running for Hyper-V time synchronization.
+4. Verifies SSH access and saves the machine configuration.
 
-For a Hyper-V VM, the script runs the preparation in the VM over PowerShell
-Direct, which needs an elevated PowerShell on the host. For another machine,
-the script runs the preparation over SSH if SSH with the key works already.
-The automatic logon password goes to the machine over the standard input of
-SSH, not on a command line. If SSH with the key does not work yet, the script
-shows the SSH error and the command to run on the machine, and stops. Copy
-`scripts/vm/guest/QaMachine.ps1` and `Initialize-QaMachine.ps1` to the machine,
-run the command there in an elevated PowerShell as the QA user, and then run
+On a Hyper-V VM, preparation runs over PowerShell Direct, which requires an
+elevated PowerShell on the host. On a remote machine where key-based SSH
+already works, preparation runs over SSH and sends the automatic-logon password
+over standard input rather than on a command line. In that case, it leaves
+Windows's built-in SSH firewall rule unchanged.
+
+If key-based SSH does not work on a remote machine yet, the script prints the
+SSH error, writes a self-contained
+`%LOCALAPPDATA%\WpfToolsMcp\vms\<Name>\Prepare-QaMachine.ps1` script without
+any password, and exits. Copy `Prepare-QaMachine.ps1` to the machine, log on as
+the QA user, open PowerShell as administrator, and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Prepare-QaMachine.ps1
+```
+
+When the host can determine its IPv4 address on the machine's network,
+`Prepare-QaMachine.ps1` adds an inbound firewall rule allowing SSH from that
+host address. Otherwise, set the network profile to private or add an SSH rule
+for the host manually. After the script finishes, run
 `Register-WpfQaMachine.ps1` again.
 
-If you register a machine again under the same name, the script keeps the
-details of the installed server, such as the port and the listen mode.
+Re-registering a machine under the same name preserves existing server settings
+such as the port and listen mode. To prepare the machine manually instead, run
+`scripts/vm/guest/Initialize-QaMachine.ps1` on it and pass `-SkipInitialize` to
+`Register-WpfQaMachine.ps1`.
 
-To prepare the machine yourself, run `Initialize-QaMachine.ps1` on it and give
-`-SkipInitialize` to `Register-WpfQaMachine.ps1`.
-
-If OpenSSH Server cannot be installed because a WSUS server or a policy blocks
-Features on Demand, install it from
-[Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH/releases), and run
-the preparation again.
+If WSUS or a policy blocks Features on Demand and OpenSSH Server cannot be
+installed, install it from
+[Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH/releases) and rerun
+preparation.
 
 ## Install or update the MCP server
 
@@ -172,28 +179,27 @@ the preparation again.
 ./scripts/vm/Install-WpfQaServer.ps1 -VmName <Name>
 ```
 
-`New-WpfQaVm.ps1` runs this script for you. Run it again after you change the
-server code. It:
+`New-WpfQaVm.ps1` and `New-WpfQaHyperVVm.ps1` run this script for you unless
+you pass `-SkipServer`. Run it again after changing server code:
 
-1. Publishes the server from this repository in Release. The server is
-   self-contained, so the QA machine needs no .NET runtime.
-2. Sets up the shared folder (see below).
-3. Creates a random access token, or keeps the existing one. Use `-NewToken`
-   to replace it.
-4. Installs the server on the machine and registers a scheduled task. The
-   task starts the server at the logon of the QA user, in the desktop session,
-   without a console window. If the server stops, a loop in its launcher
-   starts it again after 10 seconds.
-5. Checks the server from the host over HTTP.
-6. VMware: replaces the snapshot `clean`. Hyper-V: replaces the checkpoint
-   `wpf-qa-clean`. A revert then gives a running server. Use `-NoSnapshot` to
-   keep the old snapshot or checkpoint. Remote machines get no snapshot.
+1. Publishes a self-contained Release build of the server from this repository,
+   so the QA machine needs no .NET runtime.
+2. Sets up the shared folder.
+3. Creates a random access token, or keeps the existing one unless you pass
+   `-NewToken`.
+4. Installs the server on the machine and registers a scheduled task that starts
+   it headless in the QA user's desktop session at logon. A loop in the launcher
+   restarts the server after 10 seconds if it exits.
+5. Verifies the server from the host over HTTP.
+6. Replaces the `clean` snapshot on VMware or the `wpf-qa-clean` checkpoint on
+   Hyper-V so a revert returns to a running server. Pass `-NoSnapshot` to keep
+   the existing snapshot or checkpoint. Remote machines do not get snapshots.
 
-The server listens on port 5765 and uses the `core` tool profile. Use `-Port`
-and `-ToolProfile diagnostics` to change them.
+By default the server listens on port 5765 with the `core` tool profile. Change
+them with `-Port` and `-ToolProfile diagnostics`.
 
-At the end, the script shows the server URL and a `claude mcp add` command.
-It also writes a client configuration with the token to
+At the end, the script prints the server URL and a `claude mcp add` command,
+and writes a client configuration containing the token to
 `%LOCALAPPDATA%\WpfToolsMcp\vms\<Name>\mcp-client.json`:
 
 ```json
@@ -210,54 +216,51 @@ It also writes a client configuration with the token to
 
 ### Network access and the SSH tunnel
 
-The firewall rules for the MCP port and for SMB allow connections only from
-the local subnet of the machine and from the host that ran the installation.
-The local subnet includes the host of a local VM. If the address of the host
-changes, run `Install-WpfQaServer.ps1` again.
+The firewall rules for the MCP port and SMB allow connections only from the
+machine's local subnet and from the host that ran the installation. If the host
+address changes, run `Install-WpfQaServer.ps1` again.
 
-HTTP has no encryption. Anyone who can read the network traffic can read the
-token. The network between the host and a local VM stays on the host, so
-plain HTTP is acceptable there. For a remote machine, use
-`-Listen Loopback`:
+Because HTTP has no encryption, anyone who can read the network traffic can
+read the access token. Plain HTTP is acceptable on the host-local network of a
+local VM. For a remote machine, bind the server to loopback:
 
 ```powershell
 ./scripts/vm/Install-WpfQaServer.ps1 -VmName qa-box -Listen Loopback
 ```
 
-The server then accepts connections only from the machine itself. MCP clients
-connect to `http://127.0.0.1:5765/mcp` on the host, through an SSH tunnel. The
-script shows the `ssh ... -N -L 5765:127.0.0.1:5765 ...` command for the
-tunnel. Keep the tunnel open while the MCP client uses the server.
+The server then accepts connections only from the machine itself, and clients
+connect to `http://127.0.0.1:5765/mcp` through the
+`ssh ... -N -L 5765:127.0.0.1:5765 ...` tunnel printed by the script. Keep the
+tunnel open while the MCP client uses the server.
 
 ## Shared folder and paths
 
 The server writes screenshots, screenshot sequences, and traces to the
-`artifacts` subfolder of the shared folder. Responses and sequence manifests
-give the paths that the host sees, so the agent can open the files directly.
-Put builds of the application under test in the `apps` subfolder, and give
-`launch_app` the host path. The server runs the application from its own view
-of the folder.
+`artifacts` subfolder of the shared folder and reports them under host paths so
+the agent can open them directly. Put builds of your application under test in
+the `apps` subfolder and pass the host path to `launch_app`. The server runs
+the executable from its own view of the folder.
 
 | Kind | Host path | Path on the QA machine |
 |---|---|---|
-| VMware VM | `%LOCALAPPDATA%\WpfToolsMcp\vms\<Name>\shared` (or `-SharedFolder`) | `\\vmware-host\Shared Folders\wpf-qa` |
-| Hyper-V VM, remote machine | `\\<address>\wpf-qa` | `C:\WpfQa\shared` (or `-GuestSharedFolder`) |
+| VMware VM | `%LOCALAPPDATA%\WpfToolsMcp\vms\<Name>\shared`, or `-SharedFolder` | `\\vmware-host\Shared Folders\wpf-qa` |
+| Hyper-V VM, remote machine | `\\<address>\wpf-qa` | `C:\WpfQa\shared`, or `-GuestSharedFolder` |
 
-For the SMB share, the install script saves the QA user's credential for the
-machine's address in the Windows Credential Manager (`cmdkey`). The host and
-the MCP client then open `\\<address>\wpf-qa` without a prompt. If Windows
-reports that multiple connections to a server with different user names are
-not allowed, run `net use \\<address> /delete` and install again.
+For an SMB share, the install script saves the QA user's credential for the
+machine's address in Windows Credential Manager via the Windows API, so the
+host and MCP client can open `\\<address>\wpf-qa` without a prompt. If
+Windows reports that multiple connections to a server with different user names
+are not allowed, run `net use \\<address> /delete` and run the install script
+again.
 
-Paths outside the shared folder are paths on the QA machine. For example, an
-`outputPath` on the host `C:` drive is a path on the `C:` drive of the QA
-machine.
+Paths outside the shared folder refer to paths on the QA machine. An
+`outputPath` on `C:`, for example, writes to the QA machine's `C:` drive.
 
-The server starts from a batch file, which `cmd.exe` reads in the OEM code
-page of the QA machine. The shared folder paths can contain letters such as
-`ä` and `ö` if this code page has them, as code pages 437 and 850 do. If a
-path has a character that the code page does not have, the install script
-stops with an error.
+The server launches from a batch file that `cmd.exe` reads in the QA machine's
+OEM code page. Shared folder paths can include characters such as `ä` and `ö`
+when that code page supports them, as code pages 437 and 850 do, and the
+install script stops with an error if a path contains characters the code page
+cannot represent.
 
 ## Reset the machine
 
@@ -267,76 +270,86 @@ Reset the machine before a QA run to start from a known desktop:
 ./scripts/vm/Reset-WpfQaVm.ps1 -VmName <Name>
 ```
 
-- VMware VM: the script reverts to the snapshot `clean`.
-- Hyper-V VM: the script restores the checkpoint `wpf-qa-clean`. If the VM has
-  no checkpoint, the script restarts Windows in the VM.
-- Remote machine: the script restarts Windows.
+On a VMware VM, the script reverts to the `clean` snapshot. On a Hyper-V VM, it
+restores the `wpf-qa-clean` checkpoint, or restarts Windows if no checkpoint
+exists. On a remote machine, it restarts Windows.
 
-Use `-Restart` to restart Windows instead of a revert. The script then waits
-until the server reports an available desktop. A restart needs automatic
-logon. A revert to `clean` takes about 10 seconds. A restart takes about 40
-to 60 seconds.
+Pass `-Restart` to reboot Windows instead of reverting, which requires
+automatic logon. Either way, the script waits until the server reports an
+available desktop. A VMware revert to `clean` takes about 10 seconds, while a
+restart takes 40 to 60 seconds.
 
 ## Use the machine
 
-- Call `get_server_environment` first. It shows whether the server's desktop
-  is available, the displays, and the WPF render tier.
-- To watch a VMware VM, open its `.vmx` in VMware Workstation. The window
-  attaches to the running VM. You can close the window again, and the VM
-  continues to run. The guest desktop stays unlocked.
-- To watch a Hyper-V VM, use a basic session in Virtual Machine Connection.
-  An enhanced session is a Remote Desktop session. When you close it, the
-  desktop of the QA user stays locked.
-- Do not connect with Remote Desktop. A closed connection locks the session,
-  and a minimized one stops rendering.
-- The server log is `C:\ProgramData\WpfToolsMcp\server\logs\server.log` on
-  the QA machine. The previous log is `server.previous.log`.
-- The evaluation edition of Windows expires after 90 days. Create a new VMware
-  VM with the same command. Do not update the VM: an update that Windows
-  Update installed made the VM fail to boot.
+- Call `get_server_environment` first to check desktop readiness, displays, and
+  the WPF render tier.
+- To watch a VMware VM, open its `.vmx` file in VMware Workstation. The window
+  attaches to the running VM, and closing it leaves the VM running with an
+  unlocked guest desktop.
+- To watch a Hyper-V VM, use a basic session in Virtual Machine Connection. An
+  enhanced session is a Remote Desktop session that leaves the QA desktop
+  locked when closed.
+- Do not connect with Remote Desktop. Closing the window locks the session, and
+  minimizing it stops rendering.
+- Server logs live at `C:\ProgramData\WpfToolsMcp\server\logs\server.log` on
+  the QA machine, with the previous log in `server.previous.log`.
+- Evaluation editions of Windows expire after 90 days. Create a fresh VM with
+  the same command rather than updating the existing VM, because Windows Update
+  has caused VMs to fail to boot.
 
 ## Hyper-V notes
 
-The scripts are tested on a Windows 11 Pro 26H2 host with a Windows 11
-Enterprise 26H2 VM without a GPU: creation, registration, the server
-installation, and resets with a standard checkpoint and with a restart. A
-checkpoint reset took 33 to 63 seconds, and a restart 43 to 53 seconds. The points
-about GPUs and production checkpoints come from Microsoft documentation and
-community reports, and are not tested.
+Testing covered a Windows 11 Pro 26H2 host with a Windows 11 Enterprise 26H2 VM
+without a GPU: creation, registration, server installation, and resets using
+both standard checkpoints and restarts. A checkpoint reset took 33 to 63
+seconds, and a restart took 43 to 53 seconds. The notes below on GPUs and
+production checkpoints come from Microsoft documentation and community reports
+rather than direct testing.
 
-- Checkpoints: only standard checkpoints keep the running desktop. With
-  production checkpoints, a reset starts the VM from the checkpoint, and the
-  server starts at the automatic logon. Hyper-V can refuse checkpoints for a
-  VM with an assigned GPU. The install script then shows a warning, and
-  `Reset-WpfQaVm.ps1` restarts the VM instead.
-- Address: on the Default Switch, the VM address can change when the host
-  restarts. The scripts use `<computer>.mshome.net` when it resolves to the
-  VM. Otherwise they use the IP address. If the address changes,
-  `Reset-WpfQaVm.ps1` shows a warning. Run `Install-WpfQaServer.ps1` again to
-  update the client configuration. Use `-Address` with
-  `Register-WpfQaMachine.ps1` to set a fixed address.
-- GPU partitioning: with a GPU partition, the console session can have no
-  display path. Screen captures can then be black, while `PrintWindow`
-  captures work. Check `get_server_environment` and compare a `screen` and a
-  `printWindow` screenshot before you rely on screen captures.
-- Time: Hyper-V time synchronization runs through the Windows Time service, so
-  the preparation keeps that service on.
+### Checkpoints
+
+Only standard checkpoints preserve the running desktop. With production
+checkpoints, a reset boots the VM from the checkpoint and starts the server at
+automatic logon. Hyper-V can refuse checkpoints for a VM with an assigned GPU.
+In that case the install script prints a warning and `Reset-WpfQaVm.ps1`
+restarts the VM instead.
+
+### Address resolution
+
+On the Default Switch, a VM's IP address can change when the host restarts. The
+scripts use `<computer>.mshome.net` when it resolves to the VM and fall back to
+the IP address otherwise. If the address changes, `Reset-WpfQaVm.ps1` prints a
+warning. Rerun `Install-WpfQaServer.ps1` to update the client configuration, or
+pass `-Address` to `Register-WpfQaMachine.ps1` for a fixed address.
+
+### GPU partitioning
+
+With a GPU partition, the console session can lack a display path, so screen
+captures can come back black while `PrintWindow` captures still work. Check
+`get_server_environment` and compare a `screen` and a `printWindow` screenshot
+before relying on screen captures.
+
+### Time synchronization
+
+Hyper-V time synchronization relies on the Windows Time service, so machine
+preparation leaves that service running.
 
 ## Files on the host
 
-The scripts keep their state in `%LOCALAPPDATA%\WpfToolsMcp\vms\<Name>`:
+The scripts store state in `%LOCALAPPDATA%\WpfToolsMcp\vms\<Name>`:
 
 | File | Content |
 |---|---|
-| `vm.json` | The machine kind, VMX path or Hyper-V VM name, guest user, address, SSH key, shared folder, server URL, and snapshot name. |
-| `guest-credential.xml` | The guest password. Only your Windows user can read it (DPAPI). |
-| `http-token.xml` | The MCP access token. Only your Windows user can read it (DPAPI). |
-| `mcp-client.json` | An MCP client configuration. It contains the token as plain text. |
-| `known_hosts` | The guest SSH host key. |
-| `setup-result.json`, `setup.log` | VMware VMs only: the result and log of the guest setup. |
-| `shared` | VMware VMs only: the folder that the VM sees as `\\vmware-host\Shared Folders\wpf-qa`. |
+| `vm.json` | Machine kind, VMX path or Hyper-V VM name, guest user, address, SSH key, shared folder, server URL, and snapshot name. |
+| `guest-credential.xml` | Guest password, encrypted with DPAPI so only your Windows user can read it. |
+| `http-token.xml` | MCP access token, encrypted with DPAPI so only your Windows user can read it. |
+| `mcp-client.json` | MCP client configuration with the token in plain text. |
+| `known_hosts` | Guest SSH host key. |
+| `Prepare-QaMachine.ps1` | Remote machines only, written when key-based SSH does not work yet. Holds no password. |
+| `setup-result.json`, `setup.log` | VMware VMs only: result and log of guest setup. |
+| `shared` | VMware VMs only: host folder mapped into the VM as `\\vmware-host\Shared Folders\wpf-qa`. |
 
-To show the guest password:
+To print the guest password:
 
 ```powershell
 (Import-Clixml "$env:LOCALAPPDATA\WpfToolsMcp\vms\wpf-tools-qa\guest-credential.xml").GetNetworkCredential().Password
@@ -345,8 +358,8 @@ To show the guest password:
 ## Run the remote smoke test
 
 `RemoteServerSmokeTests` drives the test application on the QA machine over
-HTTP. It uses physical input, the injected agent, both capture modes,
-sequences, and traces, and checks the host paths. Install the server with
+HTTP. It tests physical input, the injected agent, both capture modes,
+sequences, traces, and host path mapping. Install the server with
 `-ToolProfile diagnostics`, then run:
 
 ```powershell
@@ -358,4 +371,4 @@ $env:WPF_TOOLS_MCP_REMOTE_SHARED_DIR = $machine.sharedFolder
 dotnet test tests/WpfToolsMcp.SnapshotTests -c Release --filter FullyQualifiedName~RemoteServerSmokeTests
 ```
 
-With `-Listen Loopback`, open the SSH tunnel before you run the test.
+With `-Listen Loopback`, open the SSH tunnel before running the test.

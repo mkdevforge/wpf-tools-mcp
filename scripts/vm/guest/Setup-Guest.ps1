@@ -9,7 +9,7 @@ Windows PowerShell 5.1.
 
 The script:
 - installs VMware Tools from the Tools CD,
-- installs the .NET 8 SDK from the setup CD,
+- installs the .NET 10 SDK from the setup CD,
 - installs and starts OpenSSH Server and authorizes the host key,
 - keeps the session logged on, unlocked, and awake, without screen saver,
   notifications, automatic updates, or automatic restarts.

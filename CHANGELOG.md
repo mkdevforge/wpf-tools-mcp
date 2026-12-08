@@ -10,17 +10,19 @@ affect packaging, CI, licensing, or compatibility.
 ## [0.1.0-preview.29] - 2026-12-08
 
 - Added `wpf-tools-mcp vm setup`, `vm check`, and `vm restart` to run the server
-  on your own VM or another Windows machine. See the
+  on a Windows VM or another Windows machine. See the
   [VM guide](docs/vm-setup-guide.md).
-- Added the Streamable HTTP transport with an access token, an artifact folder,
-  and client path mapping.
-- Added `get_server_environment`. Physical input and screenshots now fail with
-  `interactive_desktop_unavailable` when the desktop cannot be used.
-- Physical input closes an open Start menu or Windows Search that blocks the
-  target window.
-- The tool now needs the ASP.NET Core 8 Runtime, also for stdio. The .NET 8 SDK
-  includes it.
-- Added this repository changelog and reconstructed notes for every published
+- Added the Streamable HTTP transport with an access token, a configurable
+  artifact folder, and client path mapping.
+- Added `get_server_environment`, and changed physical input, foreground
+  activation, and screenshots to fail with `interactive_desktop_unavailable`
+  when the server lacks an active, unlocked desktop.
+- Physical input now closes an open Start menu or Windows Search window that
+  blocks the target window.
+- Moved the tool and server to .NET 10 because .NET 8 is out of support. They
+  require the .NET 10 Desktop Runtime and the ASP.NET Core 10 Runtime, which the
+  .NET 10 SDK includes. Target apps on .NET 8 or newer still work.
+- Added this repository changelog with reconstructed notes for every published
   preview from its tagged commit range.
 
 ## [0.1.0-preview.28] - 2026-08-27

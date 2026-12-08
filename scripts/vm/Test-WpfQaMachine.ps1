@@ -52,8 +52,8 @@ try {
 
     $call = New-QaToolCaller $connection.Url $token
     $session = (& $call 'launch_app' @{ exePath = Join-Path $hostProbe "$probeName.exe" }).sessionId
-    $tree = & $call 'get_visual_tree' @{ sessionId = $session; depth = 3 }
-    if ($tree.backendUsed -ne 'Wpf') { throw "The server could not inspect the WPF visual tree. It used $($tree.backendUsed)." }
+    # This tool works only with the WPF agent, in both tool profiles.
+    $null = & $call 'get_computed_properties' @{ sessionId = $session; locator = @{ xpath = '/Window' }; propertyNames = @('Width') }
     Write-Step 'Check: start and inspect a WPF application: ok'
 
     $panel = '/Window/Border/AdornerDecorator/ContentPresenter/Grid/StackPanel'

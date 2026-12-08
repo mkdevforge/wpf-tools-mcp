@@ -430,7 +430,7 @@ public sealed class InjectorProcessRunnerTests
                 binRoot,
                 "WpfToolsMcp.ProcessFixture.exe",
                 SearchOption.AllDirectories)
-            .Where(path => path.Contains("net8.0", StringComparison.OrdinalIgnoreCase))
+            .Where(path => path.Contains("net10.0", StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(File.GetLastWriteTimeUtc)
             .FirstOrDefault()
             ?? throw new FileNotFoundException($"Could not find the process fixture executable under '{binRoot}'.");

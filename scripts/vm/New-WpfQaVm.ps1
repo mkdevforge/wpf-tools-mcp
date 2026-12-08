@@ -13,7 +13,7 @@ The script needs only a Windows 11 ISO. It:
    press, and VMware has no working command that sends keys to the guest, so
    the VM uses BIOS boot, which starts Setup from a blank disk without a prompt.
 3. Runs guest/Setup-Guest.ps1 at the first logon. It installs VMware Tools, the
-   .NET 8 SDK, and OpenSSH Server, and keeps the session logged on and unlocked.
+   .NET 10 SDK, and OpenSSH Server, and keeps the session logged on and unlocked.
 4. Removes the setup media, starts the VM, and checks the guest setup result
    and SSH access.
 5. Installs the MCP server with Install-WpfQaServer.ps1, unless -SkipServer is

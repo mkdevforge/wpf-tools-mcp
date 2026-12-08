@@ -12,7 +12,7 @@ The script needs a Windows 11 ISO and an elevated PowerShell. It:
    with standard checkpoints, and starts it. An answer file creates the QA
    user and logs it on. The script deletes the answer file, which holds the
    password, from the VM after the first logon.
-3. Installs the .NET 8 SDK over PowerShell Direct.
+3. Installs the .NET 10 SDK over PowerShell Direct.
 4. Runs Register-WpfQaMachine.ps1 with automatic logon and without automatic
    updates, and restarts the VM to log the QA user on.
 5. Installs the MCP server with Install-WpfQaServer.ps1, which takes the
@@ -267,9 +267,9 @@ try {
         if (Test-Path -LiteralPath "$env:SystemRoot\Panther\unattend.xml") { throw 'The answer file with the password could not be deleted.' }
     }
 
-    $hasSdk = Invoke-Command -Session $session -ScriptBlock { Test-Path -Path "$env:ProgramFiles\dotnet\sdk\8.*" }
+    $hasSdk = Invoke-Command -Session $session -ScriptBlock { Test-Path -Path "$env:ProgramFiles\dotnet\sdk\10.*" }
     if (-not $hasSdk) {
-        Write-Step 'Installing the .NET 8 SDK in the VM'
+        Write-Step 'Installing the .NET 10 SDK in the VM'
         $guestInstaller = 'C:\Windows\Temp\dotnet-sdk-win-x64.exe'
         Copy-Item -ToSession $session -LiteralPath $sdk -Destination $guestInstaller -Force
         Invoke-Command -Session $session -ArgumentList $guestInstaller -ScriptBlock {

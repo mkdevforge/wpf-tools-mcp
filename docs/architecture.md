@@ -119,7 +119,7 @@ derive a version from the parent checkout, which fails in some Git worktrees.
 `WpfToolsMcp.McpServer` copies the agent and Snoop payload into `agent/` and
 `snoop/` beside the server output. `WpfToolsMcp.Tool` publishes that server,
 checks that the required payload files exist, and packs everything below
-`tools/net8.0/any/server/` in the NuGet tool package.
+`tools/net10.0/any/server/` in the NuGet tool package.
 
 CI performs the Snoop build, tool build, and snapshot tests on Windows. A tag
 matching `v*.*.*` repeats those checks, packs the tool, authenticates to NuGet

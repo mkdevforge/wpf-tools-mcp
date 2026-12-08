@@ -13,9 +13,9 @@ unavailable.
 
 ## Install
 
-You need Windows 10 or 11. Installing the global tool requires the .NET 8 SDK or
-newer. The tool runs on the .NET 8 Desktop Runtime and the ASP.NET Core 8 Runtime,
-which the .NET 8 SDK includes. The injected agent supports
+You need Windows 10 or 11. Installing the global tool requires the .NET 10 SDK or
+newer. The tool runs on the .NET 10 Desktop Runtime and the ASP.NET Core 10
+Runtime, which the .NET 10 SDK includes. The injected agent supports
 x86 and x64 WPF apps running on .NET 8 or newer.
 
 Published versions are previews, so install with `--prerelease`:
@@ -66,16 +66,17 @@ You can also set `WPF_TOOLS_MCP_TOOL_PROFILE=diagnostics`. The aliases
 
 ## Optional: test on a VM
 
-Physical mouse and keyboard tests take over the desktop that they run on. To run
-them on your own VM or another Windows machine instead, use:
+Physical mouse and keyboard tests take over the desktop they run on. To move
+them to a Windows VM or spare Windows machine instead, run:
 
 ```powershell
 wpf-tools-mcp vm setup --computer-name <address> --name my-vm
 ```
 
-This needs PowerShell 7.3 or later. The [VM guide](docs/vm-setup-guide.md) lists
-the requirements. It also has a prompt that lets your coding agent prepare the VM
-for your app. See [remote server](docs/remote-server.md) for the HTTP options.
+The `vm` commands require PowerShell 7.3 or later and the OpenSSH client. See
+the [VM guide](docs/vm-setup-guide.md) for full requirements and a prompt that
+lets your coding agent prepare the VM for your app, or
+[remote server](docs/remote-server.md) for the HTTP transport options.
 
 ## Run a session
 

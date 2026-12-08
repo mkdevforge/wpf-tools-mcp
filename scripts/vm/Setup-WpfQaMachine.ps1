@@ -12,7 +12,7 @@ The script:
 1. Prepares the machine with Register-WpfQaMachine.ps1: SSH with a key, and a
    desktop that is logged on and stays unlocked. If SSH does not work yet, it
    writes a preparation script for the machine, and stops.
-2. Installs missing .NET 8 runtimes and the MCP server.
+2. Installs missing .NET 10 runtimes and the MCP server.
 3. With -AppSetup, runs your script on the machine, as the QA user with
    administrator rights, in Windows PowerShell 5.1. Use it to install what your
    application needs. It can run more than once. Exit code 0 means success, and
@@ -92,7 +92,7 @@ function Invoke-GuestScript([string] $Path) {
 
 if ($ServerDirectory) {
     # The server in the package uses the .NET runtimes of the machine.
-    Write-Step 'Checking the .NET 8 runtimes on the machine'
+    Write-Step 'Checking the .NET 10 runtimes on the machine'
     $null = Invoke-GuestScript (Join-Path $PSScriptRoot 'guest\Install-Runtimes.ps1')
 }
 
