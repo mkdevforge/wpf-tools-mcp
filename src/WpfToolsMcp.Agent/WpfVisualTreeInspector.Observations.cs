@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Threading;
@@ -189,6 +190,10 @@ internal static partial class WpfVisualTreeInspector
         }
     }
 
+    /// <summary>The index of a list item after a name, such as [0] in Items[0].Name.</summary>
+    [GeneratedRegex(@"(?<=[\w\]])\[[0-9]{1,9}\]")]
+    private static partial Regex ObservationPathIndex();
+
     private static IReadOnlyList<string> NormalizeRequestedNames(
         IReadOnlyList<string>? requested,
         string parameterName)
@@ -289,11 +294,11 @@ internal static partial class WpfVisualTreeInspector
         foreach (var path in dataContextPaths)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!IsDottedIdentifierPath(path))
+            if (!IsDottedIdentifierPath(ObservationPathIndex().Replace(path, "")))
             {
                 throw AgentToolError.InvalidArgument(
                     "invalid_request",
-                    $"invalid_request: DataContext path '{path}' must contain dotted identifiers only.");
+                    $"invalid_request: DataContext path '{path}' must contain only dotted identifiers and indexes, for example Items[0].Name.");
             }
 
             if (!seenPaths.Add(path))

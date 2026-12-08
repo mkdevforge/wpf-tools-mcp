@@ -4385,7 +4385,7 @@ internal static partial class WpfVisualTreeInspector
                 new HashSet<object>(ReferenceEqualityComparer.Instance),
                 truncation,
                 warnings,
-                applyAllowList: false,
+                isRoot: false,
                 cancellationToken);
             InsertDataContextPropertyPath(projection, segments, value);
         }
@@ -4721,7 +4721,7 @@ internal static partial class WpfVisualTreeInspector
         HashSet<object> visited,
         DataContextTruncationTracker truncation,
         List<string> warnings,
-        bool applyAllowList,
+        bool isRoot,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -4845,7 +4845,7 @@ internal static partial class WpfVisualTreeInspector
                     visited,
                     truncation,
                     warnings,
-                    applyAllowList: false,
+                    isRoot: false,
                     cancellationToken);
 
                 obj[key] = node;
@@ -4877,7 +4877,7 @@ internal static partial class WpfVisualTreeInspector
                     visited,
                     truncation,
                     warnings,
-                    applyAllowList: false,
+                    isRoot: false,
                     cancellationToken);
                 if (node is null && !options.IncludeNulls)
                 {
@@ -4894,13 +4894,13 @@ internal static partial class WpfVisualTreeInspector
             return array;
         }
 
-        HashSet<string>? allowList = applyAllowList ? options.PropertyAllowList : null;
+        HashSet<string>? allowList = isRoot ? options.PropertyAllowList : null;
         var properties = valueType
             .GetProperties(BindingFlags.Instance | BindingFlags.Public)
             .Where(p => p.CanRead && p.GetIndexParameters().Length == 0)
             .Where(p => allowList is null || allowList.Contains(p.Name))
             // The root object lists all its properties. Objects below it list only simple values.
-            .Where(p => allowList is not null || applyAllowList || IsScalarType(p.PropertyType))
+            .Where(p => allowList is not null || isRoot || IsScalarType(p.PropertyType))
             .Where(p => allowList is not null || options.IncludeFrameworkProperties || !IsFrameworkType(p.PropertyType))
             .OrderBy(p => IsScalarType(p.PropertyType) || allowList is not null ? 0 : 1)
             .ThenBy(p => p.Name, StringComparer.Ordinal)
@@ -4969,7 +4969,7 @@ internal static partial class WpfVisualTreeInspector
                     visited,
                     truncation,
                     warnings,
-                    applyAllowList: false,
+                    isRoot: false,
                     cancellationToken);
                 propCount++;
                 continue;
@@ -5205,7 +5205,7 @@ internal static partial class WpfVisualTreeInspector
             summaryVisited,
             truncation,
             warnings,
-            applyAllowList: allowList is not null,
+            isRoot: true,
             cancellationToken);
 
         if (summaryData is JsonValue valueNode &&
