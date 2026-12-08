@@ -155,6 +155,15 @@ function Enable-QaHyperVSshAccess {
     }
 }
 
+# Allows SSH from one address on every network type.
+function Enable-QaHostSshAccess {
+    param([Parameter(Mandatory)] [string] $Address)
+
+    Get-NetFirewallRule -Name 'WpfToolsMcp-SSH-Host-In-TCP' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    New-NetFirewallRule -Name 'WpfToolsMcp-SSH-Host-In-TCP' -DisplayName 'WPF Tools MCP QA (SSH from the host)' -Direction Inbound `
+        -Action Allow -Protocol TCP -LocalPort 22 -Profile Any -RemoteAddress $Address | Out-Null
+}
+
 function Add-QaLogonType {
     if ('WpfQaLogon' -as [type]) { return }
 

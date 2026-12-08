@@ -11,6 +11,7 @@ for you in a local Hyper-V VM.
 The script:
 - installs and starts OpenSSH Server and authorizes the host's public key,
 - in a Hyper-V VM, allows SSH from the local subnet on every network type,
+- with -AllowSshFrom, allows SSH from that address on every network type,
 - keeps the desktop of the current user awake and unlocked, without screen
   saver or notifications,
 - with -AutoLogonPassword, logs the current user on automatically at every
@@ -29,6 +30,7 @@ param(
     [Parameter(Mandatory)] [string] $AuthorizedKey,
     [securestring] $AutoLogonPassword,
     [switch] $DisableAutomaticUpdates,
+    [string] $AllowSshFrom,
     [ValidateSet('Auto', 'None', 'HyperV', 'VMware')] [string] $Hypervisor = 'Auto'
 )
 
@@ -66,6 +68,9 @@ if ($DisableAutomaticUpdates) {
 Enable-QaOpenSsh -AuthorizedKeys @($AuthorizedKey)
 if ($Hypervisor -eq 'HyperV') {
     Enable-QaHyperVSshAccess
+}
+if ($AllowSshFrom) {
+    Enable-QaHostSshAccess -Address $AllowSshFrom
 }
 Set-QaDesktopSession
 

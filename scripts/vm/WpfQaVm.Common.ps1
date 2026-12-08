@@ -19,7 +19,7 @@ function Get-QaVmStateDirectory([string] $VmName) {
 function Read-QaMachineInfo([string] $VmName) {
     $path = Join-Path (Get-QaVmStateDirectory $VmName) 'vm.json'
     if (-not (Test-Path -LiteralPath $path)) {
-        throw "No QA machine named '$VmName' was found. Create a VM with New-WpfQaVm.ps1 (VMware) or New-WpfQaHyperVVm.ps1 (Hyper-V), or register an existing Hyper-V VM or another machine with Register-WpfQaMachine.ps1."
+        throw "No QA machine named '$VmName' was found. Set up your own machine with ""wpf-tools-mcp vm setup"", create a VM with New-WpfQaVm.ps1 (VMware) or New-WpfQaHyperVVm.ps1 (Hyper-V), or register an existing Hyper-V VM or another machine with Register-WpfQaMachine.ps1."
     }
 
     $info = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
@@ -330,10 +330,12 @@ function Get-QaSshUser([pscustomobject] $Info) {
 
 # -KnownHostOnly accepts only a host key that known_hosts already holds for the
 # address, which proves that the address belongs to the same machine.
+# The ServerAlive options end a connection to a machine that restarted. Without
+# them, ssh can wait for hours.
 function Get-SshArguments([pscustomobject] $Info, [switch] $KnownHostOnly) {
     $hostKeyChecking = if ($KnownHostOnly) { 'yes' } else { 'accept-new' }
     @('-i', $Info.sshKeyPath, '-o', "UserKnownHostsFile=$($Info.knownHostsPath)", '-o', "StrictHostKeyChecking=$hostKeyChecking",
-        '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'LogLevel=ERROR', '-o', "User=$(Get-QaSshUser $Info)")
+        '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3', '-o', 'LogLevel=ERROR', '-o', "User=$(Get-QaSshUser $Info)")
 }
 
 # Runs a PowerShell command in the guest. The command goes Base64-encoded to
@@ -387,6 +389,39 @@ function Wait-GuestDesktop([pscustomobject] $Info, [string] $Address, [TimeSpan]
             $false
         }
     } $Timeout "a logged-on desktop in $Address. Log on as $(Get-QaAccountName $Info) in the machine, or turn on automatic logon with Register-WpfQaMachine.ps1 -AutoLogon" 5
+}
+
+function Get-GuestBootTime([pscustomobject] $Info, [string] $Address) {
+    $value = Invoke-GuestSsh $Info $Address '(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString("o")'
+    return ($value | Select-Object -Last 1).Trim()
+}
+
+# Restarts Windows and waits until it has started again. The boot time proves
+# the restart, so that the readiness check never sees the server of the old boot.
+# $GetAddress returns the current address, which can change with the restart.
+function Restart-QaGuest([pscustomobject] $Info, [TimeSpan] $RestartTimeout, [scriptblock] $GetAddress) {
+    $address = & $GetAddress
+    Wait-Until { Test-GuestSsh $Info $address } $RestartTimeout "SSH on $address" 3
+    $before = Get-GuestBootTime $Info $address
+    Write-Step "Restarting Windows on $address"
+    try {
+        $null = Invoke-GuestSsh $Info $address 'shutdown.exe /r /t 0 /f /d p:4:1 /c "WPF Tools MCP QA reset"'
+    }
+    catch {
+        # The SSH connection can drop before shutdown.exe reports success; the
+        # boot time below shows whether the restart happened.
+        Write-Verbose "shutdown.exe over SSH: $($_.Exception.Message)"
+    }
+
+    Wait-Until {
+        try {
+            $current = Get-GuestBootTime $Info (& $GetAddress)
+            $current -and $current -ne $before
+        }
+        catch {
+            $false
+        }
+    } $RestartTimeout "Windows on $address to restart" 5
 }
 
 # Opens a connection to the server. A server that listens only on the guest
@@ -458,6 +493,51 @@ function Invoke-QaMachineInitialization(
     } -ArgumentList $guestDirectory, $PublicKey, $AutoLogonPassword, $DisableAutomaticUpdates
 
     return ($output | Select-Object -Last 1) | ConvertFrom-Json
+}
+
+# The address that this computer uses to reach the machine. A UDP socket sends
+# nothing when it connects; it only selects the network adapter.
+function Get-QaHostAddress([string] $ComputerName) {
+    try {
+        $target = [Net.Dns]::GetHostAddresses($ComputerName) | Where-Object AddressFamily -eq 'InterNetwork' | Select-Object -First 1
+        if (-not $target) { throw "$ComputerName has no IPv4 address." }
+        $socket = [Net.Sockets.Socket]::new('InterNetwork', 'Dgram', 'Udp')
+        try {
+            $socket.Connect($target, 22)
+            return $socket.LocalEndPoint.Address.ToString()
+        }
+        finally {
+            $socket.Dispose()
+        }
+    }
+    catch {
+        Write-Warning "The address of this computer on the network of $ComputerName is unknown ($($_.Exception.Message)). The preparation adds no firewall rule for it."
+        return $null
+    }
+}
+
+# Returns one script that holds the guest scripts and runs Initialize-QaMachine.ps1.
+function New-QaPreparationScript([string] $PublicKey, [string] $HostAddress, [bool] $AutoLogon, [bool] $DisableAutomaticUpdates) {
+    $lines = @(
+        '# Prepares this machine for QA runs with WPF Tools MCP. Run it once, as the QA'
+        '# user, in an elevated Windows PowerShell.'
+        "`$ErrorActionPreference = 'Stop'"
+        "`$directory = Join-Path `$env:ProgramData 'WpfToolsMcp\initialize'"
+        'New-Item -ItemType Directory -Force -Path $directory | Out-Null'
+    )
+    foreach ($file in @('QaMachine.ps1', 'Initialize-QaMachine.ps1')) {
+        $content = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot "guest\$file")))
+        $lines += "[IO.File]::WriteAllBytes((Join-Path `$directory '$file'), [Convert]::FromBase64String('$content'))"
+    }
+    $lines += "`$arguments = @{ AuthorizedKey = '$($PublicKey.Replace("'", "''"))'; DisableAutomaticUpdates = `$$DisableAutomaticUpdates }"
+    if ($HostAddress) { $lines += "`$arguments.AllowSshFrom = '$HostAddress'" }
+    if ($AutoLogon) { $lines += "`$arguments.AutoLogonPassword = Read-Host -AsSecureString `"Password of `$env:USERNAME, for the automatic logon`"" }
+    $lines += @(
+        'try { & (Join-Path $directory ''Initialize-QaMachine.ps1'') @arguments }'
+        'finally { Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue }'
+        "Write-Host 'This machine is ready. Run the setup command on the host again.'"
+    )
+    return $lines
 }
 
 # Runs guest/Initialize-QaMachine.ps1 over SSH, on a machine where SSH with the
@@ -614,6 +694,29 @@ function Get-QaServerEnvironment([Uri] $Url, [string] $Token) {
     }
 
     return $call.Message.result.structuredContent
+}
+
+# Opens an MCP session and returns a script block that calls a tool:
+# & $call <name> <arguments>. A tool error throws.
+function New-QaToolCaller([Uri] $Url, [string] $Token) {
+    $init = Invoke-McpRequest $Url $Token $null @{
+        jsonrpc = '2.0'; id = 1; method = 'initialize'
+        params = @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'wpf-tools-mcp-qa-scripts'; version = '1' } }
+    }
+    $sessionId = $init.SessionId
+    $null = Invoke-McpRequest $Url $Token $sessionId @{ jsonrpc = '2.0'; method = 'notifications/initialized' }
+    # A closure does not see functions of the calling script, so pass this one.
+    $request = ${function:Invoke-McpRequest}
+    return {
+        param([string] $Name, [hashtable] $Arguments)
+        $message = (& $request $Url $Token $sessionId @{
+            jsonrpc = '2.0'; id = 2; method = 'tools/call'; params = @{ name = $Name; arguments = $Arguments }
+        }).Message
+        if ($message.error) { throw "$Name failed: $($message.error.message)" }
+        $result = $message.result
+        if ($result.isError) { throw "$Name failed: $($result.structuredContent.error.code): $($result.structuredContent.error.detail)" }
+        return $result.structuredContent
+    }.GetNewClosure()
 }
 
 # Waits until the server answers and reports an available desktop.

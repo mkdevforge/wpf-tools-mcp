@@ -42,7 +42,8 @@ param(
     [string] $SshKeyPath = (Join-Path $HOME '.ssh\wpf-tools-qa_ed25519'),
     [switch] $AutoLogon,
     [switch] $DisableAutomaticUpdates,
-    [switch] $SkipInitialize
+    [switch] $SkipInitialize,
+    [switch] $NoSummary
 )
 
 $ErrorActionPreference = 'Stop'
@@ -146,17 +147,19 @@ if (-not $SkipInitialize) {
         elseif ($sshError) {
             # No OpenSSH Server yet, or the key is not authorized: the machine
             # must run the preparation itself.
-            $logon = if ($AutoLogon) { " -AutoLogonPassword (Read-Host -AsSecureString 'Password of $($Credential.UserName)')" } else { '' }
-            $updates = if ($DisableAutomaticUpdates) { ' -DisableAutomaticUpdates' } else { '' }
+            $preparePath = Join-Path $stateDir 'Prepare-QaMachine.ps1'
+            $hostAddress = Get-QaHostAddress $ComputerName
+            New-QaPreparationScript $publicKey $hostAddress $AutoLogon.IsPresent $DisableAutomaticUpdates.IsPresent |
+                Set-Content -LiteralPath $preparePath -Encoding ascii
             Write-Host ''
-            Write-Host "SSH with the key does not work on $ComputerName yet: $sshError"
+            Write-Host "$ComputerName does not accept SSH with the key yet: $sshError"
             Write-Host ''
-            Write-Host "On $ComputerName, as $($Credential.UserName), in an elevated PowerShell, copy"
-            Write-Host 'scripts\vm\guest\QaMachine.ps1 and Initialize-QaMachine.ps1 to one folder and run:'
-            Write-Host ''
-            Write-Host "  powershell -ExecutionPolicy Bypass -Command `"& .\Initialize-QaMachine.ps1 -AuthorizedKey '$publicKey'$logon$updates`""
-            Write-Host ''
-            Write-Host 'Then run this script again.'
+            Write-Host '1. Copy this file to the machine. It holds no password:'
+            Write-Host "     $preparePath"
+            Write-Host "2. On the machine, log on as $($Credential.UserName), open PowerShell as administrator, and run:"
+            Write-Host '     powershell -ExecutionPolicy Bypass -File .\Prepare-QaMachine.ps1'
+            Write-Host "   It installs OpenSSH Server$(if ($hostAddress) { " and allows SSH from this computer ($hostAddress)" })."
+            Write-Host '3. Run the same command here again.'
             $Credential | Export-Clixml -LiteralPath $credentialPath
             exit 1
         }
@@ -186,6 +189,7 @@ if ($kind -eq 'hyperv' -and -not $info.fixedAddress) {
 }
 
 Write-Step "The QA machine '$Name' is registered."
+if ($NoSummary) { exit 0 }
 Write-Host ''
 Write-Host "  Machine:  $guestAddress ($kind)"
 Write-Host "  User:     $(Get-QaAccountName $info)"

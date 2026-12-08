@@ -46,7 +46,8 @@ param(
     [ValidateSet('Network', 'Loopback')] [string] $Listen = 'Network',
     [string] $ServerDirectory,
     [switch] $NewToken,
-    [switch] $NoSnapshot
+    [switch] $NoSnapshot,
+    [switch] $NoSummary
 )
 
 $ErrorActionPreference = 'Stop'
@@ -278,6 +279,7 @@ $clientConfigPath = Join-Path $stateDir 'mcp-client.json'
 $clientConfig | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $clientConfigPath -Encoding utf8NoBOM
 
 Write-Step 'The MCP server on the QA machine is ready.'
+if ($NoSummary) { return }
 Write-Host ''
 Write-Host "  URL:          $clientUrl"
 if ($Listen -eq 'Loopback') {

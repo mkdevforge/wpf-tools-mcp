@@ -20,7 +20,7 @@ available desktop. A restart needs automatic logon (Register-WpfQaMachine.ps1
 #>
 [CmdletBinding()]
 param(
-    [string] $VmName = 'wpf-tools-qa',
+    [Alias('Name')] [string] $VmName = 'wpf-tools-qa',
     [switch] $Restart,
     [ValidateRange(1, 60)] [int] $TimeoutMinutes = 10
 )
@@ -38,44 +38,11 @@ $snapshot = Get-QaInfoValue $info 'snapshot'
 $timeout = [TimeSpan]::FromMinutes($TimeoutMinutes)
 $started = [Diagnostics.Stopwatch]::StartNew()
 
-function Get-GuestBootTime([string] $Address) {
-    $value = Invoke-GuestSsh $info $Address '(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString("o")'
-    return ($value | Select-Object -Last 1).Trim()
-}
-
-# Restarts Windows and waits until it has started again. The boot time proves
-# the restart, so that the readiness check never sees the server of the old boot.
-# $GetAddress returns the current address, which can change with the restart.
-function Restart-Guest([scriptblock] $GetAddress) {
-    $address = & $GetAddress
-    Wait-Until { Test-GuestSsh $info $address } $timeout "SSH on $address" 3
-    $before = Get-GuestBootTime $address
-    Write-Step "Restarting Windows on $address"
-    try {
-        $null = Invoke-GuestSsh $info $address 'shutdown.exe /r /t 0 /f /d p:4:1 /c "WPF Tools MCP QA reset"'
-    }
-    catch {
-        # The SSH connection can drop before shutdown.exe reports success; the
-        # boot time below shows whether the restart happened.
-        Write-Verbose "shutdown.exe over SSH: $($_.Exception.Message)"
-    }
-
-    Wait-Until {
-        try {
-            $current = Get-GuestBootTime (& $GetAddress)
-            $current -and $current -ne $before
-        }
-        catch {
-            $false
-        }
-    } $timeout "Windows on $address to restart" 5
-}
-
 switch ($info.kind) {
     'vmware' {
         $vmware = Find-VMware
         if ($Restart -or -not $snapshot) {
-            Restart-Guest { Get-GuestIpAddress $info.vmx -Info $info }
+            Restart-QaGuest $info $timeout { Get-GuestIpAddress $info.vmx -Info $info }
         }
         else {
             Write-Step "Reverting to the snapshot '$snapshot'"
@@ -90,7 +57,7 @@ switch ($info.kind) {
         Assert-HyperVModule
         if ($Restart -or -not $snapshot) {
             Start-HyperVVm $info.hyperVVmName
-            Restart-Guest { Get-HyperVGuestAddress $info }
+            Restart-QaGuest $info $timeout { Get-HyperVGuestAddress $info }
         }
         else {
             Write-Step "Restoring the checkpoint '$snapshot'"
@@ -100,7 +67,7 @@ switch ($info.kind) {
     }
     'remote' {
         $address = $info.fixedAddress
-        Restart-Guest { $info.fixedAddress }
+        Restart-QaGuest $info $timeout { $info.fixedAddress }
     }
     default { throw "Unknown QA machine kind '$($info.kind)' in vm.json." }
 }
