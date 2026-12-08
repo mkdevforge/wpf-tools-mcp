@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -28,7 +29,11 @@ catch (ArgumentException ex)
 
 ArtifactLocations.Configure(options.ArtifactDirectory);
 
-if (options.Transport == ServerTransport.Http)
+if (options.HyperVVmId is { } vmId)
+{
+    await ConnectToVmAsync(options, vmId);
+}
+else if (options.Transport is ServerTransport.Http or ServerTransport.HyperV)
 {
     await RunHttpAsync(options);
 }
@@ -42,11 +47,29 @@ else
 
 return 0;
 
+static async Task ConnectToVmAsync(ServerOptions options, Guid vmId)
+{
+    using var loggerFactory = LoggerFactory.Create(ConfigureLogging);
+    var client = new HyperVClient(vmId, options.HyperVPort, options.HttpToken!, loggerFactory);
+    await (options.TunnelPort is { } tunnelPort
+        ? client.RunTunnelAsync(tunnelPort, CancellationToken.None)
+        : client.RunStdioAsync(CancellationToken.None));
+}
+
 static async Task RunHttpAsync(ServerOptions options)
 {
     var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = options.HostArgs });
     ConfigureLogging(builder.Logging);
-    builder.WebHost.UseUrls(options.HttpUrl.GetLeftPart(UriPartial.Authority));
+    if (options.Transport == ServerTransport.HyperV)
+    {
+        builder.Services.AddSingleton<IConnectionListenerFactory, HyperVListenerFactory>();
+        builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(HyperVEndPoint.FromHost(options.HyperVPort)));
+    }
+    else
+    {
+        builder.WebHost.UseUrls(options.HttpUrl.GetLeftPart(UriPartial.Authority));
+    }
+
     AddMcpServer(builder.Services, options.Profile).WithHttpTransport();
 
     var app = builder.Build();
@@ -57,7 +80,7 @@ static async Task RunHttpAsync(ServerOptions options)
 
     logger.LogInformation(
         "Listening for MCP clients on {Url} ({Access}).",
-        options.HttpUrl,
+        options.Transport == ServerTransport.HyperV ? $"Hyper-V socket port {options.HyperVPort}" : options.HttpUrl,
         options.HttpToken is null ? "loopback only, no token" : "bearer token required");
     foreach (var mapping in ClientPathMap.Current.Mappings)
     {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using WpfToolsMcp.Automation;
 
@@ -6,19 +7,30 @@ namespace WpfToolsMcp.McpServer;
 internal enum ServerTransport
 {
     Stdio,
-    Http
+    Http,
+
+    /// <summary>HTTP over a Hyper-V socket: the server runs in a VM and accepts only the host of this VM.</summary>
+    HyperV
 }
 
 /// <summary>Command-line and environment settings of the server process.</summary>
 internal sealed record ServerOptions
 {
     public const string DefaultHttpUrl = "http://127.0.0.1:5765/mcp";
+    public const int DefaultHyperVPort = 5765;
     public const int MinimumTokenLength = 32;
 
     public ToolProfile Profile { get; init; } = ToolProfile.Core;
     public ServerTransport Transport { get; init; } = ServerTransport.Stdio;
     public Uri HttpUrl { get; init; } = new(DefaultHttpUrl);
     public string? HttpToken { get; init; }
+    public int HyperVPort { get; init; } = DefaultHyperVPort;
+
+    /// <summary>Set on the host: connect to the server in this VM instead of running a server.</summary>
+    public Guid? HyperVVmId { get; init; }
+
+    /// <summary>With <see cref="HyperVVmId"/>: forward this loopback port instead of serving stdio.</summary>
+    public int? TunnelPort { get; init; }
     public string? ArtifactDirectory { get; init; }
     public IReadOnlyList<PathMapping> PathMappings { get; init; } = [];
     public string[] HostArgs { get; init; } = [];
@@ -37,6 +49,9 @@ internal sealed record ServerOptions
         string? httpUrl = null;
         string? tokenFile = null;
         string? artifactDirectory = null;
+        string? hyperVPort = null;
+        string? hyperVVmId = null;
+        string? tunnelPort = null;
         var pathMaps = new List<string>();
 
         for (var i = 0; i < args.Length; i++)
@@ -62,6 +77,18 @@ internal sealed record ServerOptions
             {
                 artifactDirectory = value;
             }
+            else if (TryReadValue(args, ref i, "--hyperv-port", out value))
+            {
+                hyperVPort = value;
+            }
+            else if (TryReadValue(args, ref i, "--connect-hyperv-vm", out value))
+            {
+                hyperVVmId = value;
+            }
+            else if (TryReadValue(args, ref i, "--tunnel-port", out value))
+            {
+                tunnelPort = value;
+            }
             else if (TryReadValue(args, ref i, "--path-map", out value))
             {
                 pathMaps.Add(value);
@@ -84,15 +111,28 @@ internal sealed record ServerOptions
             Transport = ParseTransport(transport ?? getEnvironmentVariable("WPF_TOOLS_MCP_TRANSPORT")),
             HttpUrl = ParseHttpUrl(httpUrl ?? getEnvironmentVariable("WPF_TOOLS_MCP_HTTP_URL") ?? DefaultHttpUrl),
             ArtifactDirectory = string.IsNullOrWhiteSpace(artifactDirectory) ? null : artifactDirectory,
+            HyperVPort = hyperVPort is null ? DefaultHyperVPort : ParsePort("--hyperv-port", hyperVPort),
+            HyperVVmId = hyperVVmId is null ? null : ParseVmId(hyperVVmId),
+            TunnelPort = tunnelPort is null ? null : ParsePort("--tunnel-port", tunnelPort),
             PathMappings = pathMaps.Select(ClientPathMap.ParseMapping).ToArray(),
             HostArgs = remaining.ToArray()
         };
 
-        if (options.Transport != ServerTransport.Http)
+        if (options.TunnelPort is not null && options.HyperVVmId is null)
         {
-            if (tokenFile is not null || httpUrl is not null)
+            throw new ArgumentException("--tunnel-port requires --connect-hyperv-vm.");
+        }
+
+        if (httpUrl is not null && options.Transport != ServerTransport.Http)
+        {
+            throw new ArgumentException("--http-url requires --transport http.");
+        }
+
+        if (options.Transport == ServerTransport.Stdio && options.HyperVVmId is null)
+        {
+            if (tokenFile is not null || hyperVPort is not null)
             {
-                throw new ArgumentException("--http-url and --http-token-file require --transport http.");
+                throw new ArgumentException("--http-token-file and --hyperv-port require --transport http or hyperv, or --connect-hyperv-vm.");
             }
 
             return options;
@@ -110,6 +150,13 @@ internal sealed record ServerOptions
         {
             throw new ArgumentException(
                 $"The HTTP access token must have at least {MinimumTokenLength} characters.");
+        }
+
+        if (token is null && (options.Transport == ServerTransport.HyperV || options.HyperVVmId is not null))
+        {
+            throw new ArgumentException(
+                "A Hyper-V socket requires an access token, because every user of the host can connect to it. " +
+                "Use --http-token-file <path> or set WPF_TOOLS_MCP_HTTP_TOKEN.");
         }
 
         if (token is null && !IsLoopback(options.HttpUrl))
@@ -158,8 +205,23 @@ internal sealed record ServerOptions
             return ServerTransport.Http;
         }
 
-        throw new ArgumentException($"Unknown transport '{value}'. Valid values: stdio, http.");
+        if (value.Trim().Equals("hyperv", StringComparison.OrdinalIgnoreCase))
+        {
+            return ServerTransport.HyperV;
+        }
+
+        throw new ArgumentException($"Unknown transport '{value}'. Valid values: stdio, http, hyperv.");
     }
+
+    private static int ParsePort(string name, string value) =>
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var port) && port is > 0 and <= IPEndPoint.MaxPort
+            ? port
+            : throw new ArgumentException($"{name} '{value}' is not a port number.");
+
+    private static Guid ParseVmId(string value) =>
+        Guid.TryParse(value, out var id)
+            ? id
+            : throw new ArgumentException($"--connect-hyperv-vm '{value}' is not a VM ID. Get it with (Get-VM <name>).Id.");
 
     private static Uri ParseHttpUrl(string value)
     {
