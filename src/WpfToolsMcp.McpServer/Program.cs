@@ -52,12 +52,16 @@ static async Task ConnectToVmAsync(ServerOptions options, Guid vmId)
     const int artifactDays = 14;
     using var loggerFactory = LoggerFactory.Create(ConfigureLogging);
     // "vm setup" made this folder for the files that come back from the VM.
-    _ = Task.Run(() => OldArtifacts.Delete(
+    using var stopping = new CancellationTokenSource();
+    var cleanup = Task.Run(() => OldArtifacts.Delete(
         Path.Combine(options.SharedFolder!, "artifacts"),
         artifactDays,
-        loggerFactory.CreateLogger("WpfToolsMcp.Artifacts")));
+        loggerFactory.CreateLogger("WpfToolsMcp.Artifacts"),
+        stopping.Token));
     var client = new HyperVClient(vmId, options.HyperVPort, options.HttpToken!, options.SharedFolder!, loggerFactory);
     await client.RunStdioAsync(CancellationToken.None);
+    await stopping.CancelAsync();
+    await cleanup;
 }
 
 static async Task RunHttpAsync(ServerOptions options)
@@ -86,7 +90,7 @@ static async Task RunHttpAsync(ServerOptions options)
     var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("WpfToolsMcp.Http");
     if (options is { ArtifactDays: { } days, ArtifactDirectory: { } artifacts })
     {
-        _ = Task.Run(() => OldArtifacts.Delete(artifacts, days, logger));
+        _ = Task.Run(() => OldArtifacts.Delete(artifacts, days, logger, app.Lifetime.ApplicationStopping));
     }
 
     var guard = new HttpAccessGuard(options.HttpToken, logger);
@@ -95,7 +99,7 @@ static async Task RunHttpAsync(ServerOptions options)
     app.MapMcp(options.HttpUrl.AbsolutePath);
     if (options.Transport == ServerTransport.HyperV)
     {
-        app.MapVmFiles(options.PathMappings[0].ServerPath);
+        app.MapVmFiles(options.PathMappings[0].ServerPath, lease);
     }
 
     logger.LogInformation(

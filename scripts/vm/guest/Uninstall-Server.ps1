@@ -22,7 +22,7 @@ Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 $running = @(Get-Process -Name 'WpfToolsMcp.McpServer' -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -and $_.Path.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase) })
-$running | Stop-Process -Force
+$running | Stop-Process -Force -ErrorAction SilentlyContinue
 $running | ForEach-Object { $_.WaitForExit(10000) | Out-Null }
 if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 'Removed the MCP server and its scheduled task.'
@@ -73,14 +73,23 @@ if (Test-Path -LiteralPath $settings) {
     Remove-Item -LiteralPath $settings -Recurse
 }
 
-# Last, because the host can use SSH to run this script. An open connection stays open.
-foreach ($rule in 'WpfToolsMcp-SSH-In-TCP', 'WpfToolsMcp-SSH-Host-In-TCP') {
-    Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-}
 $keys = Join-Path $env:ProgramData 'ssh\administrators_authorized_keys'
 if ($AuthorizedKey -and (Test-Path -LiteralPath $keys)) {
     $other = @(Get-Content -LiteralPath $keys | Where-Object { $_.Trim() -and $_.Trim() -ne $AuthorizedKey })
     # The file stays, also without keys, because it has special permissions.
     [IO.File]::WriteAllLines($keys, [string[]]$other)
     'Removed the SSH key of the host.'
+}
+
+# Windows closes the SSH connection of the host when its firewall rule goes. So
+# another process, which does not belong to the connection, removes the rules
+# after this script ends.
+if (Get-NetFirewallRule -Name 'WpfToolsMcp-SSH-*' -ErrorAction SilentlyContinue) {
+    $command = "Start-Sleep -Seconds 5; Get-NetFirewallRule -Name 'WpfToolsMcp-SSH-*' | Remove-NetFirewallRule"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $started = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine = "powershell.exe -NoProfile -NonInteractive -EncodedCommand $encoded"
+    }
+    if ($started.ReturnValue -ne 0) { throw "Windows did not start the process that removes the firewall rules for SSH (code $($started.ReturnValue))." }
+    'The firewall rules for SSH go in 5 seconds.'
 }

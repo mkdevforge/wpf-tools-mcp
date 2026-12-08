@@ -109,6 +109,21 @@ public sealed class PopupAndPointerTests
         });
     }
 
+    [Test]
+    public async Task The_diagnostics_profile_also_lists_interactive_elements_without_a_query()
+    {
+        await using var diagnostics = await McpTestContext.StartAsync(McpServerPaths.FindMcpServerExecutable(), toolProfile: "diagnostics");
+        var pid = (await Call<JsonObject>("list_sessions"))["sessions"]!.AsArray()[0]!["pid"]!.GetValue<int>();
+        var session = await diagnostics.CallToolAsync<AttachToAppResponse>("attach_to_app", new Dictionary<string, object?> { ["pid"] = pid });
+        foreach (var backend in new[] { "Auto", "Uia" })
+        {
+            var found = await diagnostics.CallToolAsync<FindElementsResponse>(
+                "find_elements",
+                new Dictionary<string, object?> { ["sessionId"] = session.SessionId, ["interactiveOnly"] = true, ["backend"] = backend });
+            Assert.That(found.Matches.Select(match => match.AutomationId), Does.Contain("HoverTarget"), backend);
+        }
+    }
+
     private static object Id(string automationId) => new { automationId };
 
     private async Task<string?> ReadText(string automationId)

@@ -25,6 +25,7 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, string sha
     /// </summary>
     public async Task RunStdioAsync(CancellationToken cancellationToken)
     {
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var http = CreateHttpClient();
         await using var stdio = new StdioServerTransport("wpf-tools-mcp", loggerFactory);
         await using var bridge = new Bridge(http, new VmFileBridge(http, sharedFolder), stdio, loggerFactory, _logger);
@@ -34,8 +35,12 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, string sha
         {
             // Requests run at the same time, so that a cancellation can reach the server.
             pending.RemoveWhere(task => task.IsCompleted);
-            pending.Add(bridge.ForwardAsync(message, cancellationToken));
+            pending.Add(bridge.ForwardAsync(message, stopping.Token));
         }
+
+        // The MCP client is gone, so nobody waits for the answers.
+        await stopping.CancelAsync().ConfigureAwait(false);
+        await Task.WhenAll(pending).ConfigureAwait(false);
     }
 
     private HttpClient CreateHttpClient()
@@ -91,8 +96,8 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, string sha
 
             try
             {
-                await files.PrepareRequestAsync(message, cancellationToken).ConfigureAwait(false);
                 var connection = await GetConnectionAsync(null, message, cancellationToken).ConfigureAwait(false);
+                await files.PrepareRequestAsync(message, connection.Transport.SessionId, cancellationToken).ConfigureAwait(false);
                 try
                 {
                     await connection.Transport.SendMessageAsync(message, cancellationToken).ConfigureAwait(false);
@@ -113,6 +118,7 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, string sha
                 logger.LogWarning(ex, "A message did not reach the server in the VM.");
                 if (message is JsonRpcRequest request)
                 {
+                    files.CancelRequest(request.Id);
                     await SendErrorAsync(request.Id, GetReason(ex), cancellationToken).ConfigureAwait(false);
                 }
             }
@@ -203,10 +209,18 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, string sha
                 {
                     // The MCP client has its answer to "initialize" already, so this one stays here.
                     connection.HiddenResponse = _initialize.Id;
-                    await transport.SendMessageAsync(_initialize, cancellationToken).ConfigureAwait(false);
-                    await transport.SendMessageAsync(
-                        new JsonRpcNotification { Method = NotificationMethods.InitializedNotification },
-                        cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        await transport.SendMessageAsync(_initialize, cancellationToken).ConfigureAwait(false);
+                        await transport.SendMessageAsync(
+                            new JsonRpcNotification { Method = NotificationMethods.InitializedNotification },
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        _ = transport.DisposeAsync().AsTask();
+                        throw;
+                    }
                 }
 
                 _ = PumpToClientAsync(connection, cancellationToken);

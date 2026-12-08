@@ -18,7 +18,7 @@ wpf-tools-mcp --transport http --http-url http://0.0.0.0:5765/mcp
 
 | Option | Environment variable | Meaning |
 |---|---|---|
-| `--transport stdio\|http` | `WPF_TOOLS_MCP_TRANSPORT` | MCP transport. Defaults to `stdio`. |
+| `--transport stdio\|http\|hyperv` | `WPF_TOOLS_MCP_TRANSPORT` | MCP transport. Defaults to `stdio`. `vm setup` uses `hyperv` in a Hyper-V VM. |
 | `--http-url <url>` | `WPF_TOOLS_MCP_HTTP_URL` | Listen address, port, and path. Defaults to `http://127.0.0.1:5765/mcp`. Use an IP address or `localhost`. The server does not support HTTPS. |
 | `--http-token-file <path>` | `WPF_TOOLS_MCP_HTTP_TOKEN` | Access token of at least 32 characters. The environment variable holds the token itself. Any listen address other than loopback requires a token. |
 
@@ -51,8 +51,8 @@ a call omits an explicit output path, the server falls back to these folders:
 | Traces | `traces` under the artifact folder, else `%TEMP%` |
 
 Set the artifact folder with `--artifact-dir <path>` or
-`WPF_TOOLS_MCP_ARTIFACT_DIR`. With `--artifact-days <n>`, the server deletes all
-files in the `--artifact-dir` folder that are older than `n` days when it starts.
+`WPF_TOOLS_MCP_ARTIFACT_DIR`. With `--artifact-days <n>`, an HTTP server
+deletes all files in this folder that are older than `n` days when it starts.
 Without this option, it deletes nothing.
 
 When the server and client see the same shared folder under different paths,

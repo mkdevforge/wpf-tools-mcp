@@ -161,6 +161,15 @@ public sealed class ServerOptionsTests
     }
 
     [Test]
+    public void Artifact_days_need_a_folder_and_a_server_for_other_machines()
+    {
+        var environment = new Dictionary<string, string> { ["WPF_TOOLS_MCP_ARTIFACT_DIR"] = @"C:\artifacts" };
+        Assert.Throws<ArgumentException>(() => Parse(["--transport", "http", "--artifact-days", "14"]));
+        Assert.Throws<ArgumentException>(() => Parse(["--artifact-days", "14"], environment));
+        Assert.That(Parse(["--transport", "http", "--artifact-days", "14"], environment).ArtifactDays, Is.EqualTo(14));
+    }
+
+    [Test]
     public void Reads_the_artifact_directory() =>
         Assert.That(Parse(["--artifact-dir", @"C:\artifacts"]).ArtifactDirectory, Is.EqualTo(@"C:\artifacts"));
 }

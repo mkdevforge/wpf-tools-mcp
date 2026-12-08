@@ -94,7 +94,7 @@ internal static class VmCommand
 
         var startInfo = new ProcessStartInfo("pwsh") { UseShellExecute = false };
         foreach (var argument in (string[])["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(scripts, "Invoke-VmCommand.ps1"), selected.Script,
-                     .. args.Skip(1).Select(ToPowerShellArgument), .. selected.Defaults])
+                     .. args.Skip(1).SelectMany(ToPowerShellArguments), .. selected.Defaults])
         {
             startInfo.ArgumentList.Add(argument);
         }
@@ -150,10 +150,17 @@ internal static class VmCommand
         return process.ExitCode;
     }
 
-    /// <summary>Converts --computer-name to -ComputerName. Other arguments stay unchanged.</summary>
-    private static string ToPowerShellArgument(string argument) =>
-        argument.StartsWith("--", StringComparison.Ordinal) && argument.Length > 2
-            ? "-" + string.Concat(argument[2..].Split('-', StringSplitOptions.RemoveEmptyEntries)
-                .Select(word => char.ToUpper(word[0], CultureInfo.InvariantCulture) + word[1..]))
-            : argument;
+    /// <summary>Converts --computer-name to -ComputerName, and --name=value to two arguments. Other arguments stay unchanged.</summary>
+    private static string[] ToPowerShellArguments(string argument)
+    {
+        if (!argument.StartsWith("--", StringComparison.Ordinal) || argument.Length == 2)
+        {
+            return [argument];
+        }
+
+        var parts = argument[2..].Split('=', 2);
+        parts[0] = "-" + string.Concat(parts[0].Split('-', StringSplitOptions.RemoveEmptyEntries)
+            .Select(word => char.ToUpper(word[0], CultureInfo.InvariantCulture) + word[1..]));
+        return parts;
+    }
 }

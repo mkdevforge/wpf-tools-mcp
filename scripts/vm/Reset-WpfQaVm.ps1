@@ -39,6 +39,7 @@ $timeout = [TimeSpan]::FromMinutes($TimeoutMinutes)
 $started = [Diagnostics.Stopwatch]::StartNew()
 
 if ($listen -eq 'HyperV') {
+    Assert-HyperVModule
     if (-not (Test-QaElevated)) { throw 'This command needs administrator rights. Open PowerShell as administrator and run it again.' }
     if ($Restart -or -not $snapshot) {
         Start-HyperVVm $info.hyperVVmName

@@ -30,11 +30,19 @@ public sealed class QaFeedbackTests
             Directory.CreateDirectory(Path.GetDirectoryName(old)!);
             File.WriteAllText(old, "");
             File.WriteAllText(recent, "");
+            var locked = Path.Combine(directory, "locked.png");
+            File.WriteAllText(locked, "");
             File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddDays(-15));
+            File.SetLastWriteTimeUtc(locked, DateTime.UtcNow.AddDays(-15));
+            Directory.SetCreationTimeUtc(Path.GetDirectoryName(old)!, DateTime.UtcNow.AddDays(-15));
 
-            OldArtifacts.Delete(directory, 14, NullLogger.Instance);
+            using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                OldArtifacts.Delete(directory, 14, NullLogger.Instance, CancellationToken.None);
+            }
 
-            Assert.That(File.Exists(old), Is.False);
+            Assert.That(Directory.Exists(Path.GetDirectoryName(old)), Is.False);
+            Assert.That(File.Exists(locked), Is.True);
             Assert.That(File.Exists(recent), Is.True);
         }
         finally

@@ -16,7 +16,7 @@ internal static partial class VmFileEndpoints
     /// <summary>A build can still run while the host sends a new one, so keep some old builds.</summary>
     private const int KeptBuilds = 3;
 
-    public static void MapVmFiles(this IEndpointRouteBuilder app, string sharedFolder)
+    public static void MapVmFiles(this IEndpointRouteBuilder app, string sharedFolder, VmLease lease)
     {
         var apps = Path.Combine(sharedFolder, "apps");
         var artifacts = Path.Combine(sharedFolder, "artifacts");
@@ -31,6 +31,11 @@ internal static partial class VmFileEndpoints
             if (!IsValidBuild(name, version))
             {
                 return Results.BadRequest("The application name or version is not valid.");
+            }
+
+            if (lease.GetInfo(context.Request.Headers[VmLease.SessionHeader].ToString()) is { HeldByYou: false })
+            {
+                return Results.Conflict("Another MCP client uses this VM.");
             }
 
             context.Features.GetRequiredFeature<IHttpMaxRequestBodySizeFeature>().MaxRequestBodySize = null;
@@ -68,14 +73,23 @@ internal static partial class VmFileEndpoints
             // ExtractToDirectory refuses entries outside the folder.
             var content = Path.Combine(temporary, "content");
             await ZipFile.ExtractToDirectoryAsync(archivePath, content, cancellationToken).ConfigureAwait(false);
-            if (!Directory.Exists(target))
+            try
             {
                 Directory.Move(content, target);
+            }
+            catch (IOException) when (Directory.Exists(target))
+            {
+                // Another upload of the same build was faster.
             }
         }
         finally
         {
             TryDelete(temporary);
+        }
+
+        foreach (var rest in Directory.GetDirectories(appFolder, "*.deleted"))
+        {
+            TryDelete(rest);
         }
 
         foreach (var old in new DirectoryInfo(appFolder).GetDirectories()
@@ -95,7 +109,7 @@ internal static partial class VmFileEndpoints
     {
         try
         {
-            var deleted = folder + ".deleted";
+            var deleted = Path.Combine(Path.GetDirectoryName(folder)!, $"{Guid.NewGuid():N}.deleted");
             Directory.Move(folder, deleted);
             Directory.Delete(deleted, recursive: true);
         }

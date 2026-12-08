@@ -1894,6 +1894,11 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 popups.Aggregate(containerBounds, (bounds, popup) => GetUnion(bounds, popup.Bounds)),
                 virtualScreen,
                 ref clipped);
+            if (IsEmpty(boundsWithPopups))
+            {
+                throw new InvalidOperationException("Requested bounds are outside the capture area.");
+            }
+
             return (CaptureScreenRegion(boundsWithPopups), boundsWithPopups, requestedBounds, clipped, ScreenshotCaptureMode.Screen);
         }
 
@@ -4163,7 +4168,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         if (container.ControlType == ControlType.ComboBox)
         {
             var comboBox = container.AsComboBox();
-            var wasExpanded = comboBox.ExpandCollapseState == ExpandCollapseState.Expanded;
+            var expandCollapse = container.Patterns.ExpandCollapse.PatternOrDefault;
+            var wasExpanded = IsExpanded(expandCollapse);
             if (hasIndex)
             {
                 comboBox.Select(request.Index!.Value);
@@ -4174,9 +4180,9 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             }
 
             // The selection opens the list. Leave it open only if it was open before.
-            if (!wasExpanded)
+            if (!wasExpanded && IsExpanded(expandCollapse))
             {
-                comboBox.Collapse();
+                TryCollapse(expandCollapse!);
             }
 
             if (UiDelayMs > 0)
@@ -9002,6 +9008,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             var application = EnsureAttached();
             var automation = EnsureAutomation();
 
+            // interactiveOnly works without a query.
+            query ??= new FindElementsQuery();
             maxResults = Math.Clamp(maxResults, 1, 5000);
             // UI Automation reads each element from the other process, which is slow.
             var maxWpfNodes = Math.Max(maxNodes ?? int.MaxValue, 1);
@@ -9042,7 +9050,9 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     var nextWarnings = responseWpf.Warnings is null
                         ? new List<string>(capacity: 1)
                         : new List<string>(responseWpf.Warnings);
-                    nextWarnings.Add($"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxWpfNodes}) or narrowing root/query.");
+                    nextWarnings.Add(responseWpf.TruncatedReason == "timeLimit"
+                        ? $"find_elements scanned {responseWpf.ScannedNodes} nodes in the time limit and found no match. Narrow the search with root."
+                        : $"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxWpfNodes}) or narrowing root/query.");
                     responseWpf = responseWpf with { Warnings = nextWarnings };
                 }
                 trace?.SetSummary($"{responseWpf.BackendUsed} matches={responseWpf.ReturnedMatches} truncated={responseWpf.Truncated}");
@@ -9148,7 +9158,9 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                             var nextWarnings = responseWpf.Warnings is null
                                 ? new List<string>(capacity: 1)
                                 : new List<string>(responseWpf.Warnings);
-                            nextWarnings.Add($"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxWpfNodes}) or narrowing root/query.");
+                            nextWarnings.Add(responseWpf.TruncatedReason == "timeLimit"
+                        ? $"find_elements scanned {responseWpf.ScannedNodes} nodes in the time limit and found no match. Narrow the search with root."
+                        : $"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxWpfNodes}) or narrowing root/query.");
                             responseWpf = responseWpf with { Warnings = nextWarnings };
                         }
                         trace?.SetSummary($"{responseWpf.BackendUsed} matches={responseWpf.ReturnedMatches} truncated={responseWpf.Truncated}");
@@ -12130,6 +12142,31 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             Bounds: bounds,
             IsEnabled: isEnabled,
             IsOffscreen: isOffscreen);
+    }
+
+    private static bool IsExpanded(IExpandCollapsePattern? pattern)
+    {
+        try
+        {
+            return pattern?.ExpandCollapseState.Value == ExpandCollapseState.Expanded;
+        }
+        catch (Exception)
+        {
+            // The selection can remove the control, for example when it closes a dialog.
+            return false;
+        }
+    }
+
+    private static void TryCollapse(IExpandCollapsePattern pattern)
+    {
+        try
+        {
+            pattern.Collapse();
+        }
+        catch (Exception)
+        {
+            // The selection is done. It can disable or remove the control at any time.
+        }
     }
 
     private static bool IsVisibleInTree(AutomationElement element, UiaTreeBuildContext context)

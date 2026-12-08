@@ -51,6 +51,13 @@ public sealed class VmLeaseTests
         _time.Advance(VmLease.ReconnectLimit);
         Assert.That(_lease.GetInfo("a"), Is.Not.Null);
 
+        // A call after the disconnect shows that the client is still there.
+        _lease.CloseEventStream("a");
+        _lease.StartCall("a", "a").Dispose();
+        _time.Advance(VmLease.ReconnectLimit);
+        Assert.That(_lease.GetInfo("a"), Is.Not.Null);
+
+        _lease.OpenEventStream("a");
         _lease.CloseEventStream("a");
         Assert.That(_lease.GetInfo("a"), Is.Not.Null);
         _time.Advance(VmLease.ReconnectLimit);

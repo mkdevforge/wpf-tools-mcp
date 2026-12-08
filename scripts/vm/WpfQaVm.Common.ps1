@@ -447,15 +447,16 @@ function Restart-QaDirectGuest(
     Remove-PSSession $Session
     $state = @{ Session = $null }
     Wait-Until {
+        $state.Session = $null
         try {
             $state.Session = New-PSSession -VMName $VmName -Credential $Credential -ErrorAction Stop
             if ((Invoke-Command -Session $state.Session $bootTime -ErrorAction Stop) -ne $before) { return $true }
-            Remove-PSSession $state.Session
         }
         catch {
             Write-Verbose "PowerShell Direct: $($_.Exception.Message)"
         }
 
+        if ($state.Session) { Remove-PSSession $state.Session }
         return $false
     } $Timeout "Windows in '$VmName' to restart" 3
     return $state.Session

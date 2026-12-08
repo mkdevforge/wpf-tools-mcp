@@ -113,6 +113,7 @@ internal sealed record ServerOptions
             pathMaps.AddRange(pathMapVariable.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         }
 
+        artifactDirectory ??= getEnvironmentVariable(ArtifactLocations.ArtifactDirectoryVariable);
         var options = new ServerOptions
         {
             Profile = ToolProfileOptions.ParseProfile(profile ?? getEnvironmentVariable("WPF_TOOLS_MCP_TOOL_PROFILE")),
@@ -127,9 +128,9 @@ internal sealed record ServerOptions
             HostArgs = remaining.ToArray()
         };
 
-        if (options.ArtifactDays is not null && options.ArtifactDirectory is null)
+        if (options.ArtifactDays is not null && (options.ArtifactDirectory is null || options.Transport == ServerTransport.Stdio))
         {
-            throw new ArgumentException("--artifact-days requires --artifact-dir.");
+            throw new ArgumentException("--artifact-days requires --artifact-dir, and --transport http or hyperv.");
         }
 
         if (options.HyperVVmId is null != options.SharedFolder is null)

@@ -18,7 +18,7 @@ internal sealed class VmLease(TimeProvider time)
     /// <summary>A client can lose its event stream for a moment and open it again.</summary>
     public static readonly TimeSpan ReconnectLimit = TimeSpan.FromSeconds(10);
 
-    private const string SessionHeader = "Mcp-Session-Id";
+    public const string SessionHeader = "Mcp-Session-Id";
 
     /// <summary>These tools do not touch the desktop. A client that waits can see who has the lease.</summary>
     private static readonly HashSet<string> OpenTools = new(StringComparer.Ordinal)
@@ -88,6 +88,8 @@ internal sealed class VmLease(TimeProvider time)
 
             holder ??= SetHolder(sessionId, clientName);
             holder.LastCall = time.GetUtcNow();
+            // A client that calls a tool is not gone, even if it did not open its event stream again.
+            holder.Disconnected = null;
             holder.ActiveCalls++;
             return new Call(this, holder);
         }

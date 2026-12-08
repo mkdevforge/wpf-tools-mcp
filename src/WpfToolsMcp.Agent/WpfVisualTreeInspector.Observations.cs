@@ -544,7 +544,8 @@ internal static partial class WpfVisualTreeInspector
         truncated = false;
         foreach (var item in collection)
         {
-            var text = TruncateObservationText(item?.ToString() ?? "null", Math.Min(maxItemLength, maxLength), out _);
+            var text = TruncateObservationText(item?.ToString() ?? "null", Math.Min(maxItemLength, maxLength), out var itemTruncated);
+            truncated |= itemTruncated;
             length += text.Length;
             if (items.Count == maxItems || length > maxLength)
             {

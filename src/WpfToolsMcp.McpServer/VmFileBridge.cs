@@ -27,8 +27,12 @@ internal sealed class VmFileBridge(HttpClient http, string sharedFolder)
 
     private string Artifacts => Path.Combine(_sharedFolder, "artifacts");
 
+    /// <summary>Forgets a request that did not reach the server.</summary>
+    public void CancelRequest(RequestId id) => _redirects.TryRemove(id, out _);
+
     /// <summary>Changes host paths in a tool call to paths that the server can use.</summary>
-    public async Task PrepareRequestAsync(JsonRpcMessage message, CancellationToken cancellationToken)
+    /// <param name="sessionId">The MCP session, which shows the server whether this client can use the VM now.</param>
+    public async Task PrepareRequestAsync(JsonRpcMessage message, string? sessionId, CancellationToken cancellationToken)
     {
         if (message is not JsonRpcRequest { Method: RequestMethods.ToolsCall, Params: JsonObject parameters } request ||
             parameters["arguments"] is not JsonObject arguments)
@@ -38,12 +42,12 @@ internal sealed class VmFileBridge(HttpClient http, string sharedFolder)
 
         if (GetString(parameters, "name") == "launch_app")
         {
-            await PrepareLaunchAsync(arguments, cancellationToken).ConfigureAwait(false);
+            await PrepareLaunchAsync(arguments, sessionId, cancellationToken).ConfigureAwait(false);
         }
 
         foreach (var name in OutputFileArguments)
         {
-            if (GetString(arguments, name) is { } file && !IsInside(_sharedFolder, Path.GetFullPath(file)))
+            if (GetString(arguments, name) is { } file && !IsInside(Artifacts, Path.GetFullPath(file)))
             {
                 var target = Path.GetFullPath(file);
                 var redirect = AddRedirect(request.Id, Path.GetDirectoryName(target) ?? target);
@@ -51,7 +55,7 @@ internal sealed class VmFileBridge(HttpClient http, string sharedFolder)
             }
         }
 
-        if (GetString(arguments, "outputDirectory") is { } directory && !IsInside(_sharedFolder, Path.GetFullPath(directory)))
+        if (GetString(arguments, "outputDirectory") is { } directory && !IsInside(Artifacts, Path.GetFullPath(directory)))
         {
             arguments["outputDirectory"] = AddRedirect(request.Id, Path.GetFullPath(directory)).SharedPath;
         }
@@ -159,9 +163,9 @@ internal sealed class VmFileBridge(HttpClient http, string sharedFolder)
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(list.ToString())))[..16];
     }
 
-    private async Task PrepareLaunchAsync(JsonObject arguments, CancellationToken cancellationToken)
+    private async Task PrepareLaunchAsync(JsonObject arguments, string? sessionId, CancellationToken cancellationToken)
     {
-        if (GetString(arguments, "exePath") is not { } exePath || IsInside(_sharedFolder, exePath) || !IsHostBuild(exePath))
+        if (GetString(arguments, "exePath") is not { } exePath || !IsHostBuild(exePath) || IsInside(_sharedFolder, Path.GetFullPath(exePath)))
         {
             return;
         }
@@ -196,8 +200,16 @@ internal sealed class VmFileBridge(HttpClient http, string sharedFolder)
         if (existing.StatusCode == HttpStatusCode.NotFound)
         {
             using var upload = new HttpRequestMessage(HttpMethod.Put, url) { Content = new ZipContent(folder, files) };
+            upload.Headers.Add(VmLease.SessionHeader, sessionId ?? "");
+            // The server answers before it gets the files if another client uses the VM.
+            upload.Headers.ExpectContinue = true;
             using var response = await http.SendAsync(upload, cancellationToken).ConfigureAwait(false);
-            await EnsureSuccessAsync(response, $"The VM did not accept '{folder}'", cancellationToken).ConfigureAwait(false);
+            if (response.StatusCode != HttpStatusCode.Conflict)
+            {
+                await EnsureSuccessAsync(response, $"The VM did not accept '{folder}'", cancellationToken).ConfigureAwait(false);
+            }
+
+            // After a conflict, the tool call fails with vm_busy, which names the other client.
         }
         else
         {

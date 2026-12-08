@@ -45,6 +45,7 @@ $uninstall = Join-Path $PSScriptRoot 'guest\Uninstall-Server.ps1'
 if (-not $LocalOnly) {
     Write-Step "Removing the setup from the machine of '$VmName'"
     try {
+        if ($info.kind -eq 'hyperv') { Assert-HyperVModule }
         if ($hyperV) {
             $setup = 'C:\Program Files\WpfToolsMcp\setup'
             Start-HyperVVm $info.hyperVVmName
@@ -76,7 +77,8 @@ if (-not $LocalOnly) {
 
 Write-Step 'Removing the setup from this computer'
 if ($info.kind -eq 'hyperv') {
-    if (Get-VM -Name $info.hyperVVmName -ErrorAction SilentlyContinue) {
+    # Hyper-V can be gone too.
+    if ((Get-Command Get-VM -ErrorAction SilentlyContinue) -and (Get-VM -Name $info.hyperVVmName -ErrorAction SilentlyContinue)) {
         Get-HyperVCheckpoint $info.hyperVVmName 'wpf-qa-clean' | Remove-VMCheckpoint -Confirm:$false
     }
 

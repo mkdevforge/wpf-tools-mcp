@@ -73,7 +73,7 @@ function Stop-Server {
     # local MCP client, keep running.
     $running = @(Get-Process -Name 'WpfToolsMcp.McpServer' -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path.StartsWith("$app\", [StringComparison]::OrdinalIgnoreCase) })
-    $running | Stop-Process -Force
+    $running | Stop-Process -Force -ErrorAction SilentlyContinue
     $running | ForEach-Object { $_.WaitForExit(10000) | Out-Null }
 }
 
@@ -180,7 +180,8 @@ $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) 
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 Register-ScheduledTask -TaskPath $taskPath -TaskName $taskName -Action $action -Trigger $trigger `
     -Principal $principal -Settings $settings -Force | Out-Null
-$taskStarted = Get-Date
+# The loop below reads the log of the new server, so move the old log away now.
+if (Test-Path -LiteralPath $log) { Move-Item -LiteralPath $log -Destination (Join-Path $logs 'server.previous.log') -Force }
 Start-ScheduledTask -TaskPath $taskPath -TaskName $taskName
 
 # Wait until the server listens. Right after a snapshot revert, VMware loads
@@ -192,8 +193,8 @@ while (-not $listener -and $started.Elapsed.TotalSeconds -lt 300) {
     Start-Sleep -Milliseconds 500
     # Windows does not list Hyper-V sockets, so read the log of the new server.
     $listener = if ($hyperV) {
-        (Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).LastWriteTime -ge $taskStarted -and
-            (Select-String -LiteralPath $log -SimpleMatch 'Application started.' -Quiet)
+        # A server that restarts moves the log away at any time.
+        try { (Test-Path -LiteralPath $log) -and (Select-String -LiteralPath $log -SimpleMatch 'Application started.' -Quiet) } catch { $false }
     }
     else { Get-NetTCPConnection -State Listen -LocalPort $config.port -ErrorAction SilentlyContinue | Select-Object -First 1 }
 }
