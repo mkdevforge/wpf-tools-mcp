@@ -1110,6 +1110,7 @@ public sealed class ControllerStateRecoverySnapshots
     [Test]
     public async Task Reattach_revalidates_the_successor_after_predecessor_calls_drain()
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         var lifecycleProbeExe = CreateUniqueLifecycleProbeExecutable();
         var firstMarkerPath = CreateLifecycleMarkerPath();
         var failedReplacementMarkerPath = CreateLifecycleMarkerPath();
@@ -1121,7 +1122,6 @@ public sealed class ControllerStateRecoverySnapshots
         Task<AttachToAppResponse>? replacementAttempt = null;
         var cleanupInvocations = 0;
         var releasePredecessorCall = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        RemoteTestTarget.IgnoreLocalOnlyTest();
         using var sessions = new SessionManager();
         try
         {
@@ -1277,8 +1277,8 @@ public sealed class ControllerStateRecoverySnapshots
         bool vetoClose = false,
         string? executablePath = null)
     {
-        var exePath = executablePath ?? TestAppPaths.FindLifecycleProbeTestAppExecutable();
         RemoteTestTarget.IgnoreLocalOnlyTest();
+        var exePath = executablePath ?? TestAppPaths.FindLifecycleProbeTestAppExecutable();
         var startInfo = new ProcessStartInfo
         {
             FileName = exePath,
@@ -1479,6 +1479,7 @@ public sealed class ControllerStateRecoverySnapshots
 
     private async Task<AttachToAppResponse> AttachByProcessNameAsync(bool includeExeSuffix)
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         var exePath = TestAppPaths.FindTestAppExecutable();
         var workingDirectory = Path.GetDirectoryName(exePath)!;
         var expectedProcessName = Path.GetFileNameWithoutExtension(exePath);
@@ -1489,7 +1490,6 @@ public sealed class ControllerStateRecoverySnapshots
         AttachToAppResponse? attached = null;
         try
         {
-            RemoteTestTarget.IgnoreLocalOnlyTest();
             process = Process.Start(new ProcessStartInfo
             {
                 FileName = exePath,

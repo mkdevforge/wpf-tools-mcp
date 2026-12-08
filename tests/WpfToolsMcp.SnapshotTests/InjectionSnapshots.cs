@@ -14,6 +14,7 @@ public sealed class InjectionSnapshots
     [Test]
     public async Task Agent_reconnect_after_mcp_restart_snapshot()
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         var serverExe = McpServerPaths.FindMcpServerExecutable();
         var exePath = TestAppPaths.FindTestAppExecutable();
         var workingDirectory = Path.GetDirectoryName(exePath)!;
@@ -26,7 +27,6 @@ public sealed class InjectionSnapshots
 
         try
         {
-            RemoteTestTarget.IgnoreLocalOnlyTest();
             app = Process.Start(new ProcessStartInfo
             {
                 FileName = exePath,

@@ -1232,8 +1232,8 @@ public sealed class NonIntrusiveInteractionTests
 
     private static async Task<FocusProbeProcess> StartProbeProcessAsync()
     {
-        var exePath = TestAppPaths.FindFocusProbeTestAppExecutable();
         RemoteTestTarget.IgnoreLocalOnlyTest();
+        var exePath = TestAppPaths.FindFocusProbeTestAppExecutable();
         var process = Process.Start(new ProcessStartInfo
         {
             FileName = exePath,
