@@ -175,6 +175,10 @@ public sealed record WindowInfo(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? IsModal { get; init; }
 
+    /// <summary>True for an open menu, drop-down list, or tooltip.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? IsPopup { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? FrameworkId { get; init; }
 }
@@ -517,6 +521,14 @@ public sealed record TakeScreenshotResponse(
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ScreenshotCorrelationResult? Correlation { get; init; }
+
+    /// <summary>Open menus, drop-down lists, and tooltips of the window.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PopupInfo>? Popups { get; init; }
+
+    /// <summary>False when the picture does not show <see cref="Popups"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PopupsCaptured { get; init; }
 }
 
 public sealed record PickElementAtPointRequest(
@@ -802,6 +814,26 @@ public sealed record MouseClickResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MethodUsed = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null);
 
+/// <summary>An open menu, drop-down list, or tooltip. Bounds are screen pixels.</summary>
+public sealed record PopupInfo(long Handle, Rect Bounds);
+
+public sealed record PointerRequest(
+    ElementLocator? Locator = null,
+    string? ElementId = null,
+    int? X = null,
+    int? Y = null,
+    MouseCoordinateSpace CoordSpace = MouseCoordinateSpace.Screen,
+    long? WindowHandle = null,
+    int DwellMs = 0,
+    int? WheelNotches = null,
+    InteractionPolicy? InteractionPolicy = null);
+
+public sealed record PointerResponse(int XScreen, int YScreen, InteractionEffects? Effects)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PopupInfo>? Popups { get; init; }
+}
+
 public sealed record InvokeRequest(
     ElementLocator? Locator = null,
     [property: JsonPropertyName("elementId")] string? ElementId = null,
@@ -1023,7 +1055,9 @@ public sealed record DragRequest(
     bool AutoWait = true,
     int PollIntervalMs = 100,
     int StableMs = 150,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionPolicy? InteractionPolicy = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionPolicy? InteractionPolicy = null,
+    int? FromX = null,
+    int? FromY = null);
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum WaitConditionKind
@@ -1168,7 +1202,17 @@ public sealed record WaitForResponse(
 public sealed record DragResponse(
     bool Dragged,
     string MethodUsed,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null)
+{
+    /// <summary>The screen pixels where the mouse button went down and up.</summary>
+    public int FromX { get; init; }
+
+    public int FromY { get; init; }
+
+    public int ToX { get; init; }
+
+    public int ToY { get; init; }
+}
 
 public sealed record FindElementsQuery(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AutomationIdEquals = null,

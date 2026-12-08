@@ -1,0 +1,195 @@
+using System.Drawing;
+using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Input;
+using WpfToolsMcp.Contracts;
+
+namespace WpfToolsMcp.Automation;
+
+public sealed partial class AutomationController
+{
+    private const int MaxDwellMs = 10_000;
+    private const int MaxWheelNotches = 100;
+    private const int WheelNotchDelayMs = 30;
+
+    /// <summary>
+    /// Moves the mouse pointer to an element or a point without a click, and leaves it there. With
+    /// <see cref="PointerRequest.WheelNotches"/>, it also turns the wheel.
+    /// </summary>
+    public async Task<PointerResponse> MovePointerAsync(PointerRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var operation = request.WheelNotches is null ? "hover" : "mouse_wheel";
+        var trace = BeginTraceSpan(operation);
+        try
+        {
+            var hasPoint = request.X is not null || request.Y is not null;
+            var hasElementId = !string.IsNullOrWhiteSpace(request.ElementId);
+            if ((request.Locator is null ? 0 : 1) + (hasElementId ? 1 : 0) + (hasPoint ? 1 : 0) != 1 ||
+                (hasPoint && (request.X is null || request.Y is null)))
+            {
+                throw new ArgumentException($"{operation} requires exactly one of: locator, elementId, or both x and y.");
+            }
+
+            if (request.DwellMs is < 0 or > MaxDwellMs)
+            {
+                throw new ArgumentException($"dwellMs must be from 0 to {MaxDwellMs}.");
+            }
+
+            if (request.WheelNotches is 0 or < -MaxWheelNotches or > MaxWheelNotches)
+            {
+                throw new ArgumentException($"notches must be from -{MaxWheelNotches} to {MaxWheelNotches}, and not 0.");
+            }
+
+            const string semanticAlternative = "Mouse movement has no semantic automation equivalent.";
+            var policy = InteractionPolicyResolver.Resolve(request.InteractionPolicy);
+            EnsurePhysicalInputAllowed(operation, policy, semanticAlternative);
+
+            var effects = new InteractionEffectTracker();
+            var (window, elementPoint) = await ResolvePointerTargetAsync(request, hasElementId, cancellationToken).ConfigureAwait(false);
+
+            // Focus would close an open menu or drop-down list.
+            await PrepareWindowForPhysicalInputAsync(
+                window,
+                operation,
+                policy,
+                effects,
+                semanticAlternative,
+                cancellationToken,
+                focusWindow: false).ConfigureAwait(false);
+
+            var windowHandle = window.Properties.NativeWindowHandle.Value;
+            var point = elementPoint ?? GetScreenPoint(windowHandle, request);
+            var target = WindowFromPoint(new NativeMousePoint(point.X, point.Y));
+            if (target == IntPtr.Zero || GetRootOwnerWindow(target) != GetRootOwnerWindow(windowHandle))
+            {
+                throw new InvalidOperationException(
+                    $"mouse_target_occluded: the point ({point.X}, {point.Y}) is outside the window, or another window covers it.");
+            }
+
+            // WPF reacts to movement, so a pointer that is already there must move first.
+            if (Mouse.Position == point)
+            {
+                Mouse.Position = new Point(point.X + 1, point.Y);
+            }
+
+            Mouse.MoveTo(point);
+            if (request.WheelNotches is { } notches)
+            {
+                // One notch for each event, as from a real wheel.
+                for (var i = 0; i < Math.Abs(notches); i++)
+                {
+                    Mouse.Scroll(Math.Sign(notches));
+                    await Task.Delay(WheelNotchDelayMs, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            effects.MarkMouseInput(cursorMoved: true);
+            await Task.Delay(Math.Max(request.DwellMs, UiDelayMs), cancellationToken).ConfigureAwait(false);
+
+            var popups = GetOpenPopups(windowHandle);
+            trace?.SetSummary($"x={point.X} y={point.Y} notches={request.WheelNotches ?? 0} popups={popups.Count}");
+            return new PointerResponse(point.X, point.Y, effects.ToContract())
+            {
+                Popups = popups.Count > 0 ? popups : null
+            };
+        }
+        catch (Exception ex)
+        {
+            trace?.SetError(ex);
+            throw;
+        }
+        finally
+        {
+            trace?.Dispose();
+        }
+    }
+
+    private static Point GetScreenPoint(IntPtr windowHandle, PointerRequest request)
+    {
+        if (request.CoordSpace == MouseCoordinateSpace.Screen)
+        {
+            return new Point(request.X!.Value, request.Y!.Value);
+        }
+
+        return TryGetClientTopLeftScreen(windowHandle, out var origin)
+            ? new Point(origin.X + request.X!.Value, origin.Y + request.Y!.Value)
+            : throw new InvalidOperationException("The client area of the window is not available.");
+    }
+
+    private async Task<(Window Window, Point? Point)> ResolvePointerTargetAsync(
+        PointerRequest request,
+        bool hasElementId,
+        CancellationToken cancellationToken)
+    {
+        const int timeoutMs = 5_000;
+        const int pollIntervalMs = 100;
+        const int stableMs = 150;
+
+        var application = EnsureAttached();
+        var automation = EnsureAutomation();
+        var rawWalker = automation.TreeWalkerFactory.GetRawViewWalker();
+        AutomationElement element;
+        Window window;
+
+        if (hasElementId)
+        {
+            var elementId = request.ElementId!.Trim();
+            var handle = RequireHandle(elementId);
+            window = FindWindowByHandle(application, automation, handle.WindowHandle);
+            if (handle.Backend == InspectionBackend.Wpf)
+            {
+                return (window, await GetWpfPointAsync(window, handle, cancellationToken).ConfigureAwait(false));
+            }
+
+            element = ResolveUiaElementById(window, rawWalker, elementId, out _, UiaHandleResolutionMode.RequireRegisteredIdentity);
+        }
+        else
+        {
+            window = request.WindowHandle is { } windowHandle
+                ? FindWindowByHandle(application, automation, windowHandle)
+                : FindMainWindow(application, automation);
+            if (request.Locator is null)
+            {
+                return (window, null);
+            }
+
+            var wpfTarget = await TryResolveWpfLocatorTargetForAutoAsync(
+                window,
+                request.Locator,
+                timeoutMs,
+                pollIntervalMs,
+                stableMs,
+                visibleOnly: true,
+                includeOffViewport: true,
+                interactiveOnly: false,
+                interactiveMode: InteractiveMode.Heuristic,
+                cancellationToken).ConfigureAwait(false);
+            if (wpfTarget is not null)
+            {
+                return (window, await GetWpfPointAsync(window, wpfTarget.Handle, cancellationToken).ConfigureAwait(false));
+            }
+
+            element = await ResolveUiaElementWithWaitAsync(
+                window,
+                request.Locator,
+                automation.TreeWalkerFactory.GetControlViewWalker(),
+                rawWalker,
+                timeoutMs,
+                pollIntervalMs,
+                ActionKind.Inspect,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        TryScrollIntoView(element);
+        return (window, GetClickPoint(element));
+    }
+
+    private async Task<Point> GetWpfPointAsync(Window window, ElementHandle handle, CancellationToken cancellationToken) =>
+        GetRectCenterPoint(await ResolveWpfBoundsForHandleAsync(
+            window,
+            handle,
+            autoScroll: true,
+            cancellationToken,
+            throwIfScrollFailed: true).ConfigureAwait(false));
+}

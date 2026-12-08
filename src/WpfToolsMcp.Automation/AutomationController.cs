@@ -888,6 +888,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
 
             var windows = GetAllTopLevelWindows(application, automation)
                 .Select(ToWindowInfo)
+                .Concat(GetPopupWindows(application))
+                .DistinctBy(window => window.Handle)
                 .ToArray();
 
             var response = new ListWindowsResponse(application.ProcessId, application.Name, windows);
@@ -1514,6 +1516,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 base64 = Convert.ToBase64String(bytes);
             }
 
+            var popups = hasElementTarget ? [] : GetOpenPopups(new IntPtr(windowHandleUsed));
             var response = WithScreenshotRoutingMetadata(new TakeScreenshotResponse(
                 Path: ClientPathMap.Current.ToClient(outputPath),
                 Width: bitmapToSave.Width,
@@ -1527,7 +1530,11 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 Base64: base64)
             {
                 Viewport = capturedViewport,
-                Correlation = correlation
+                Correlation = correlation,
+                Popups = popups.Count > 0 ? popups : null,
+                PopupsCaptured = popups.Count > 0
+                    ? captureModeUsed == ScreenshotCaptureMode.Screen && popups.All(popup => GetUnion(capturedBounds, popup.Bounds) == capturedBounds)
+                    : null
             }, hasElementTarget, backendUsed, fallback);
 
             trace?.SetSummary(
@@ -1872,6 +1879,23 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(requestedMode), requestedMode, "Unsupported capture mode.");
         }
 
+        // PrintWindow does not include open menus, drop-down lists, and tooltips.
+        var windowHandle = window.Properties.NativeWindowHandle.Value;
+        if (requestedBounds is null && IsForegroundWithPopups(windowHandle) && GetOpenPopups(windowHandle) is { Count: > 0 } popups)
+        {
+            if (!includeOverlay)
+            {
+                HighlightOverlay.Hide();
+            }
+
+            var clipped = false;
+            var boundsWithPopups = ClampToVirtualScreen(
+                popups.Aggregate(containerBounds, (bounds, popup) => GetUnion(bounds, popup.Bounds)),
+                virtualScreen,
+                ref clipped);
+            return (CaptureScreenRegion(boundsWithPopups), boundsWithPopups, requestedBounds, clipped, ScreenshotCaptureMode.Screen);
+        }
+
         // Auto: prefer PrintWindow when it can satisfy the request; fall back to screen capture.
         if (requestedBounds is not null && clip == ScreenshotClipMode.None && printWindowWasClipped)
         {
@@ -2087,7 +2111,17 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             var directory = Path.GetDirectoryName(fullPath);
             if (!string.IsNullOrWhiteSpace(directory))
             {
-                Directory.CreateDirectory(directory);
+                try
+                {
+                    Directory.CreateDirectory(directory);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && ClientPathMap.Current.Mappings.Count > 0)
+                {
+                    throw new ArgumentException(
+                        $"The server runs on another machine, which cannot write to '{directory}'. " +
+                        $"Use a path in '{ClientPathMap.Current.Mappings[0].ClientPath}', or omit outputPath.",
+                        ex);
+                }
             }
 
             return fullPath;
@@ -3158,7 +3192,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     throw new InvalidOperationException("focused_element_unavailable: the session window is focused, but no child input target is focused.");
                 }
 
-                if (!IsElementWithinWindow(window, element, rawWalker))
+                if (!IsElementWithinWindow(window, element, rawWalker) && !IsElementInPopupOfWindow(window, element))
                 {
                     throw new InvalidOperationException("focused_element_outside_session: the currently focused element does not belong to the active session window.");
                 }
@@ -4128,6 +4162,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         if (container.ControlType == ControlType.ComboBox)
         {
             var comboBox = container.AsComboBox();
+            var wasExpanded = comboBox.ExpandCollapseState == ExpandCollapseState.Expanded;
             if (hasIndex)
             {
                 comboBox.Select(request.Index!.Value);
@@ -4135,6 +4170,12 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             else
             {
                 comboBox.Select(request.Text!);
+            }
+
+            // The selection opens the list. Leave it open only if it was open before.
+            if (!wasExpanded)
+            {
+                comboBox.Collapse();
             }
 
             if (UiDelayMs > 0)
@@ -4631,9 +4672,11 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         var effects = new InteractionEffectTracker();
         var hasLocator = request.Locator is not null;
         var hasElementId = !string.IsNullOrWhiteSpace(request.ElementId);
-        if (hasLocator == hasElementId)
+        var hasStartPoint = request.FromX is not null && request.FromY is not null;
+        if ((hasLocator ? 1 : 0) + (hasElementId ? 1 : 0) + (hasStartPoint ? 1 : 0) != 1 ||
+            (request.FromX is null) != (request.FromY is null))
         {
-            throw new ArgumentException("drag requires exactly one of: locator OR elementId.");
+            throw new ArgumentException("drag requires exactly one of: locator, elementId, or both fromX and fromY.");
         }
 
         var hasTargetLocator = request.TargetLocator is not null;
@@ -4785,7 +4828,17 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             cancellationToken).ConfigureAwait(false);
 
         Point start;
-        if (hasElementId)
+        if (hasStartPoint)
+        {
+            start = new Point(request.FromX!.Value, request.FromY!.Value);
+            var startWindow = WindowFromPoint(new NativeMousePoint(start.X, start.Y));
+            if (startWindow == IntPtr.Zero || GetRootOwnerWindow(startWindow) != GetRootOwnerWindow(window.Properties.NativeWindowHandle.Value))
+            {
+                throw new InvalidOperationException(
+                    $"mouse_target_occluded: the start point ({start.X}, {start.Y}) is outside the window, or another window covers it.");
+            }
+        }
+        else if (hasElementId)
         {
             var handle = sourceHandleFromId ?? RequireHandle(request.ElementId!.Trim());
             if (handle.Backend == InspectionBackend.Wpf)
@@ -5024,7 +5077,13 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         var response = new DragResponse(
             Dragged: true,
             MethodUsed: "mouse",
-            Effects: effects.ToContract());
+            Effects: effects.ToContract())
+        {
+            FromX = start.X,
+            FromY = start.Y,
+            ToX = end.X,
+            ToY = end.Y
+        };
         trace?.SetSummary($"dragged={response.Dragged} method={response.MethodUsed}");
         return response;
         }
@@ -12282,13 +12341,14 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         CancellationToken cancellationToken)
     {
         if (query is null ||
-            (string.IsNullOrWhiteSpace(query.AutomationIdEquals) &&
+            (!interactiveOnly &&
+             string.IsNullOrWhiteSpace(query.AutomationIdEquals) &&
              string.IsNullOrWhiteSpace(query.AutomationIdContains) &&
              string.IsNullOrWhiteSpace(query.NameEquals) &&
              string.IsNullOrWhiteSpace(query.NameContains) &&
              string.IsNullOrWhiteSpace(query.TypeEquals)))
         {
-            throw new ArgumentException("find_elements requires a non-empty query.");
+            throw new ArgumentException("find_elements requires an automation ID, a name, or a type in query, or interactiveOnly=true.");
         }
 
         var matches = new List<ElementRef>();

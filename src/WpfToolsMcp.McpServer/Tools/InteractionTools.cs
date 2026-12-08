@@ -445,6 +445,8 @@ public static class InteractionTools
         [Description("Optional target elementId (from resolve_element / find_elements)")] string? targetElementId = null,
         [Description("Target X screen coordinate (required if targetLocator is not set)")] int? toX = null,
         [Description("Target Y screen coordinate (required if targetLocator is not set)")] int? toY = null,
+        [Description("Source X screen coordinate, instead of an element")] int? fromX = null,
+        [Description("Source Y screen coordinate, instead of an element")] int? fromY = null,
         [Description("Number of mouse move steps")] int steps = 20,
         [Description("Mouse button: left | right | middle")] string? button = null,
         [Description("Timeout (ms)")] int timeoutMs = 5000,
@@ -473,7 +475,9 @@ public static class InteractionTools
                         AutoWait: autoWait,
                         PollIntervalMs: pollIntervalMs,
                         StableMs: stableMs,
-                        InteractionPolicy: sessions.ResolveInteractionPolicy(sessionId, interactionPolicy)),
+                        InteractionPolicy: sessions.ResolveInteractionPolicy(sessionId, interactionPolicy),
+                        FromX: fromX,
+                        FromY: fromY),
                     cancellationToken),
                 cancellationToken);
         });

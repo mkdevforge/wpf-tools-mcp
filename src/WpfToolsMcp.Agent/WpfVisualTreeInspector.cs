@@ -1337,11 +1337,16 @@ internal static partial class WpfVisualTreeInspector
     {
         if (!string.IsNullOrWhiteSpace(query.TypeEquals))
         {
-            var typeName = element.GetType().Name;
-            var fullName = element.GetType().FullName;
+            // A custom button that derives from Button is also a Button.
+            var type = element.GetType();
+            while (type is not null &&
+                   !string.Equals(type.Name, query.TypeEquals, StringComparison.OrdinalIgnoreCase) &&
+                   !string.Equals(type.FullName, query.TypeEquals, StringComparison.OrdinalIgnoreCase))
+            {
+                type = type.BaseType;
+            }
 
-            if (!string.Equals(typeName, query.TypeEquals, StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(fullName, query.TypeEquals, StringComparison.OrdinalIgnoreCase))
+            if (type is null)
             {
                 return false;
             }
@@ -1476,13 +1481,14 @@ internal static partial class WpfVisualTreeInspector
     {
         var query = request.Query;
         if (query is null ||
-            (string.IsNullOrWhiteSpace(query.AutomationIdEquals) &&
+            (!request.InteractiveOnly &&
+             string.IsNullOrWhiteSpace(query.AutomationIdEquals) &&
              string.IsNullOrWhiteSpace(query.AutomationIdContains) &&
              string.IsNullOrWhiteSpace(query.NameEquals) &&
              string.IsNullOrWhiteSpace(query.NameContains) &&
              string.IsNullOrWhiteSpace(query.TypeEquals)))
         {
-            throw new ArgumentException("find_elements requires a non-empty query.");
+            throw new ArgumentException("find_elements requires an automation ID, a name, or a type in query, or interactiveOnly=true.");
         }
 
         var maxResults = Math.Clamp(request.MaxResults, 1, 5000);

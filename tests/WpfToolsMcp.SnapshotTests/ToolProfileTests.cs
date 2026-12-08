@@ -35,10 +35,12 @@ public sealed class ToolProfileTests
         "get_uia_tree",
         "get_validation_errors",
         "get_visual_tree",
+        "hover",
         "invoke",
         "launch_app",
         "list_sessions",
         "list_windows",
+        "mouse_wheel",
         "realize_item",
         "resolve_element",
         "scroll_to_element",
@@ -433,7 +435,7 @@ public sealed class ToolProfileTests
         Assert.That(GetInputPropertyNames(tools["send_keys"]), Is.EqualTo(
             new[] { "elementId", "interactionPolicy", "locator", "sequence", "sessionId" }));
         Assert.That(GetInputPropertyNames(tools["drag"]), Is.EqualTo(
-            new[] { "elementId", "interactionPolicy", "locator", "sessionId", "targetElementId", "targetLocator", "toX", "toY" }));
+            new[] { "elementId", "fromX", "fromY", "interactionPolicy", "locator", "sessionId", "targetElementId", "targetLocator", "toX", "toY" }));
         Assert.That(
             GetOutputPropertyNames(tools["resolve_element"]),
             Is.EqualTo(new[] { "backendUsed", "element", "fallback", "windowHandleUsed" }));
@@ -948,7 +950,9 @@ public sealed class ToolProfileTests
             "set_value",
             "select_item",
             "scroll_to_element",
-            "drag"
+            "drag",
+            "hover",
+            "mouse_wheel"
         };
 
         foreach (var toolName in policyAwareTools)
@@ -987,7 +991,9 @@ public sealed class ToolProfileTests
             "set_value",
             "select_item",
             "scroll_to_element",
-            "drag"
+            "drag",
+            "hover",
+            "mouse_wheel"
         };
 
         foreach (var toolName in policyAwareTools)

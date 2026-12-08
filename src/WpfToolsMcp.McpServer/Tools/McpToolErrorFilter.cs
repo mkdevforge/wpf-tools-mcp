@@ -182,7 +182,9 @@ internal static partial class McpToolErrorFilter
             return WithCause(
                 CreateKnownError(
                     "invalid_request",
-                    "The tool arguments are invalid.",
+                    TryGetExceptionMessage(invalidRequest, messages, out var reason) && !string.IsNullOrWhiteSpace(reason)
+                        ? Bound($"The tool arguments are invalid: {reason}", MaxDetailLength, "The tool arguments are invalid.")
+                        : "The tool arguments are invalid.",
                     retryable: false,
                     ["correct_arguments"],
                     requestContext),

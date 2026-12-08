@@ -210,6 +210,7 @@ public static class AppTools
         [Description("Include base64 payload in response (defaults to false)")] bool returnBase64 = false,
         [Description("Include the window's client, outer, DPI, monitor, and state conditions in the response")] bool includeViewport = false,
         [Description("Optionally correlate a capture-local point or region with bounded WPF/UIA candidates and annotations")] ScreenshotCorrelationOptions? correlation = null,
+        [Description("Also return the picture (at most 1280 pixels wide or high), so that you see it without the file")] bool includeImage = false,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
         {

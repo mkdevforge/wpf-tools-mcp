@@ -181,7 +181,7 @@ internal sealed class AgentClient : IAsyncDisposable
                 throw new AgentRemoteException(
                     method,
                     response.Error?.Message,
-                    response.Error?.Details,
+                    RemoveStackTrace(response.Error?.Details, response.Error?.Message),
                     response.Error?.Code);
             }
 
@@ -289,5 +289,25 @@ internal sealed class AgentClient : IAsyncDisposable
         }
 
         return TimeSpan.FromSeconds(10);
+    }
+
+    /// <summary>
+    /// The agent sends the full text of an exception. Stack frames do not help an MCP client, and they fill
+    /// its context. Returns null when nothing but the message remains.
+    /// </summary>
+    internal static string? RemoveStackTrace(string? details, string? message)
+    {
+        if (details is null)
+        {
+            return null;
+        }
+
+        var lines = details.Split('\n')
+            .Select(line => line.TrimEnd('\r'))
+            .Where(line => !line.StartsWith("   at ", StringComparison.Ordinal) && !line.TrimStart().StartsWith("--- End of ", StringComparison.Ordinal));
+        var text = string.Join(Environment.NewLine, lines).Trim();
+        return text.Length == 0 || (message is not null && text.EndsWith($"Exception: {message.Trim()}", StringComparison.Ordinal) && !text.Contains(" ---> ", StringComparison.Ordinal))
+            ? null
+            : text;
     }
 }

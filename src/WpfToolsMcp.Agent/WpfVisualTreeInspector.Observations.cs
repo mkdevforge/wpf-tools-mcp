@@ -19,7 +19,7 @@ internal static partial class WpfVisualTreeInspector
     private const int MaxObservationBatch = 500;
     private const int MaxObservationPollSizingRetries = 3;
     private const int MaxObservationValueLength = 4_096;
-    private const int MaxObservationNodes = 20_000;
+    private const int MaxObservationNodes = 200_000;
     private const int MaxObservationPathLength = 512;
     private const int MaxObservationPayloadChars = 1_048_576;
 
