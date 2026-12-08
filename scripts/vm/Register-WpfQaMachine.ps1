@@ -71,7 +71,7 @@ if ($kind -eq 'hyperv') {
 }
 
 if (-not $Credential) {
-    $Credential = Get-Credential -Message "The QA user of $($HyperVVmName ?? $ComputerName) (an administrator). Use COMPUTER\user or DOMAIN\user."
+    $Credential = Get-Credential -Message "The QA user of $($HyperVVmName ?? $ComputerName) (an administrator). For a domain account, use DOMAIN\user."
 }
 if (-not $Credential) { throw 'A credential for the QA user is required.' }
 
@@ -87,6 +87,8 @@ elseif ($userName -match '^(?<user>[^@]+)@(?<domain>.+)$') {
     $userName = $Matches.user
     $domain = $Matches.domain
 }
+
+if ($domain -eq '.') { $domain = $null }
 
 New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
 $publicKey = Get-QaSshPublicKey $SshKeyPath
@@ -139,7 +141,7 @@ if (-not $SkipInitialize) {
         }
 
         if ($sshError -match 'IDENTIFICATION HAS CHANGED|Host key verification failed') {
-            throw "SSH to $ComputerName failed: $sshError If the machine was set up again, delete its line from $($info.knownHostsPath)."
+            throw "The SSH host key of $ComputerName changed. This is normal if you installed the machine again, or returned it to a state from before the setup. Then run the same command with --accept-new-host-key. Otherwise, another machine may use this address."
         }
         elseif ($sshError -match 'Could not resolve hostname') {
             throw "SSH to $ComputerName failed: $sshError"

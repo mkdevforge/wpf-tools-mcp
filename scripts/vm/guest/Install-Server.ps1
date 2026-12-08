@@ -104,6 +104,7 @@ $arguments = @(
     "--http-token-file `"$tokenPath`"",
     "--tool-profile $($config.toolProfile)",
     "--artifact-dir `"$share\artifacts`"",
+    '--artifact-days 14',
     "--path-map `"$share=$($config.clientSharedPath)`""
 ) -join ' '
 # The launcher restarts the server whenever it exits. The scheduled task cannot
@@ -115,8 +116,8 @@ $launcherText = @(
     ':run',
     "if exist `"$log`" move /y `"$log`" `"$(Join-Path $logs 'server.previous.log')`" >nul",
     "`"$exe`" $arguments >> `"$log`" 2>&1",
-    "echo The server exited with code %ERRORLEVEL%. Restarting in 10 seconds. >> `"$log`"",
-    'timeout /t 10 /nobreak >nul',
+    "echo The server exited with code %ERRORLEVEL%. Restarting in 2 seconds. >> `"$log`"",
+    'timeout /t 2 /nobreak >nul',
     'goto run',
     ''
 ) -join "`r`n"

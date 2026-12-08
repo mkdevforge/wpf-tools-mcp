@@ -16,12 +16,18 @@ afterwards. The script:
 3. Installs the .NET 10 runtimes in the VM if they are missing. This computer
    downloads them.
 4. Installs the MCP server, which starts with the desktop of the QA user.
-5. Runs your -AppSetup script in the VM, with administrator rights.
+5. Runs your -AppSetup script in the VM, with administrator rights. With exit
+   code 3010, Windows restarts, and the script runs again. Setup saves the
+   output in app-setup.log.
 6. Checks the VM with a small WPF application.
 7. Replaces the checkpoint "wpf-qa-clean". "wpf-tools-mcp vm reset" restores it.
 
 Run the script again to update the server or to change the setup. The access
 token stays the same.
+
+To run setup without a prompt, set the environment variables WPF_QA_USER and
+WPF_QA_PASSWORD, or use -CredentialFile with a file from
+"Get-Credential | Export-Clixml <file>".
 
 .EXAMPLE
 wpf-tools-mcp vm setup --hyper-v-vm "QA Windows 11" --name my-vm
@@ -33,6 +39,7 @@ param(
     [Parameter(Mandatory)] [string] $ServerDirectory,
     [string] $AppSetup,
     [pscredential] $Credential,
+    [string] $CredentialFile,
     [ValidateSet('core', 'diagnostics')] [string] $ToolProfile = 'core',
     [switch] $DisableAutomaticUpdates,
     [switch] $NoAutoLogon,
@@ -63,13 +70,9 @@ if (-not (Test-QaElevated)) {
 }
 $vm = Get-VM -Name $HyperVVm -ErrorAction Stop
 
-if (-not $Credential -and -not $AskPassword -and (Test-Path -LiteralPath $credentialPath)) {
-    $Credential = Import-Clixml -LiteralPath $credentialPath
-}
 if (-not $Credential) {
-    $Credential = Get-Credential -Message "The QA user in the VM '$HyperVVm' (an administrator)"
+    $Credential = Get-QaCredential $CredentialFile $credentialPath $AskPassword "The QA user in the VM '$HyperVVm' (an administrator)"
 }
-if (-not $Credential) { throw 'A credential for the QA user is required.' }
 
 Write-Step 'Registering the Hyper-V socket of the MCP server on this computer'
 Register-QaHyperVSocket $port
@@ -156,10 +159,20 @@ try {
     Save-QaMachineInfo $info
 
     if ($AppSetup) {
-        Write-Step "Running $(Split-Path $AppSetup -Leaf) in the VM"
-        Reset-QaDirectFolder $session $guestSetup
-        if ((Invoke-QaDirectScript $session $AppSetup $guestSetup) -eq 3010) {
-            $session = Restart-QaDirectGuest $session $HyperVVm $Credential ([TimeSpan]::FromMinutes(30))
+        $appSetupLog = Join-Path $stateDir 'app-setup.log'
+        Set-Content -LiteralPath $appSetupLog -Value @()
+        # The script blocks run in a child scope, so they change a member instead of $session.
+        $direct = @{ Session = $session }
+        try {
+            Invoke-QaAppSetup $AppSetup {
+                Reset-QaDirectFolder $direct.Session $guestSetup
+                Invoke-QaDirectScript $direct.Session $AppSetup $guestSetup $appSetupLog
+            } {
+                $direct.Session = Restart-QaDirectGuest $direct.Session $HyperVVm $Credential ([TimeSpan]::FromMinutes(30))
+            }
+        }
+        finally {
+            $session = $direct.Session
         }
     }
 }
@@ -168,7 +181,7 @@ finally {
 }
 
 Write-Step 'Checking the VM with a test application'
-$test = @{ VmName = $Name; ServerDirectory = $ServerDirectory; TimeoutMinutes = 10 }
+$test = @{ VmName = $Name; ServerDirectory = $ServerDirectory; TimeoutSeconds = 600 }
 if ($ProbeDirectory) { $test.ProbeDirectory = $ProbeDirectory }
 & (Join-Path $PSScriptRoot 'Test-WpfQaMachine.ps1') @test
 

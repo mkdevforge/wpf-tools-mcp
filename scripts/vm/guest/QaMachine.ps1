@@ -65,6 +65,8 @@ function Set-QaDesktopSession {
 function Disable-QaAutomaticUpdates {
     Set-RegistryValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' 'NoAutoUpdate' 1
     Set-RegistryValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' 'NoAutoRebootWithLoggedOnUsers' 1
+    # Uninstall-Server.ps1 turns the updates on again only if this script turned them off.
+    Set-RegistryValue 'HKLM:\SOFTWARE\WpfToolsMcp' 'AutomaticUpdatesDisabled' 1
 }
 
 # Sets the clock source of a VM so that a snapshot revert does not leave a

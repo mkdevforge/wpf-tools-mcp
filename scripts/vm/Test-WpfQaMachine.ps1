@@ -18,7 +18,7 @@ param(
     [Parameter(Mandatory)] [Alias('Name')] [string] $VmName,
     [string] $ProbeDirectory,
     [string] $ServerDirectory,
-    [ValidateRange(1, 60)] [int] $TimeoutMinutes = 1
+    [ValidateRange(1, 3600)] [int] $TimeoutSeconds = 25
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,7 +31,7 @@ $address = Get-QaInfoValue $info 'address'
 $sharedFolder = Get-QaInfoValue $info 'sharedFolder'
 $hyperV = (Get-QaInfoValue $info 'listen') -eq 'HyperV'
 if ((-not $address -and -not $hyperV) -or -not $sharedFolder) { throw "The MCP server is not installed on '$VmName' yet." }
-$timeout = [TimeSpan]::FromMinutes($TimeoutMinutes)
+$timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
 
 $published = $null
 if (-not $ProbeDirectory) {
@@ -42,28 +42,34 @@ if (-not $ProbeDirectory) {
 }
 
 $hostProbe = $null
-$connection = $null
-$bridge = $null
+$server = $null
 $call = $null
 $session = $null
 try {
     if ($hyperV) {
-        $bridge = Open-QaBridge $info $ServerDirectory
-        $call = $bridge.Call
+        $server = Open-QaServer $info $ServerDirectory
+        $call = $server.Call
         $environment = Wait-QaDesktopReady { & $call 'get_server_environment' @{} } $timeout "the MCP server in '$VmName'"
     }
     else {
         $token = Get-QaAccessToken (Join-Path (Get-QaVmStateDirectory $VmName) 'http-token.xml')
         $connection = Open-QaServerConnection $info $address $info.port $info.listen
-        $environment = Wait-QaServerReady $connection.Url $token $timeout
+        try { $environment = Wait-QaServerReady $connection.Url $token $timeout }
+        finally { Close-QaServerConnection $connection }
     }
     Write-Step "Check: MCP server and unlocked desktop: ok (WPF render tier $($environment.rendering.wpfRenderTier))"
+
+    $lease = Get-QaInfoValue $environment 'vmLease'
+    if ($lease) {
+        throw "An MCP client ($($lease.clientName)) uses '$VmName' since $($lease.sinceUtc.ToLocalTime().ToString('t')), so the check did not test the mouse, keyboard, and screenshots. The last call of the client was at $($lease.lastCallUtc.ToLocalTime().ToString('T')). Run the check again when the client is done."
+    }
 
     if (-not $hyperV) {
         $hostProbe = Join-Path $sharedFolder "apps\wpf-tools-mcp-check-$([guid]::NewGuid().ToString('N'))"
         Copy-Item -LiteralPath $ProbeDirectory -Destination $hostProbe -Recurse
         Write-Step 'Check: shared folder: ok'
-        $call = New-QaToolCaller $connection.Url $token
+        $server = Open-QaServer $info $ServerDirectory
+        $call = $server.Call
     }
 
     # With a Hyper-V socket, launch_app copies the application to the VM.
@@ -98,8 +104,7 @@ finally {
         try { $null = & $call 'close_app' @{ sessionId = $session } }
         catch { Write-Warning "The test application did not close: $($_.Exception.Message)" }
     }
-    Close-QaServerConnection $connection
-    Close-QaBridge $bridge
+    Close-QaServer $server
     if ($hostProbe) { Remove-Item -LiteralPath $hostProbe -Recurse -Force -ErrorAction SilentlyContinue }
     if ($published) { Remove-Item -LiteralPath $published -Recurse -Force -ErrorAction SilentlyContinue }
 }

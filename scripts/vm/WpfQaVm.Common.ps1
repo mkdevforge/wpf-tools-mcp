@@ -50,6 +50,31 @@ function Test-QaElevated {
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# Returns the credential of the QA user: from -CredentialFile, from the
+# environment, from an earlier setup, or from a prompt.
+function Get-QaCredential([string] $File, [string] $SavedPath, [bool] $AskPassword, [string] $Message) {
+    if ($File) {
+        $credential = Import-Clixml -LiteralPath $File
+        if ($credential -isnot [pscredential]) { throw "'$File' holds no credential. Create it with: Get-Credential | Export-Clixml <file>" }
+        return $credential
+    }
+
+    if (-not $AskPassword) {
+        if ($env:WPF_QA_USER -and $env:WPF_QA_PASSWORD) {
+            return [pscredential]::new($env:WPF_QA_USER, (ConvertTo-SecureString $env:WPF_QA_PASSWORD -AsPlainText -Force))
+        }
+        if (Test-Path -LiteralPath $SavedPath) { return Import-Clixml -LiteralPath $SavedPath }
+    }
+
+    if ([Console]::IsInputRedirected -or -not [Environment]::UserInteractive) {
+        throw 'Setup needs the user name and password of the QA user, and nobody can type them here. Run the command in a PowerShell window, set the environment variables WPF_QA_USER and WPF_QA_PASSWORD, or use --credential-file with a file from "Get-Credential | Export-Clixml <file>".'
+    }
+
+    $credential = Get-Credential -Message $Message
+    if (-not $credential) { throw 'A credential for the QA user is required.' }
+    return $credential
+}
+
 function Get-QaSshPublicKey([string] $KeyPath) {
     if (-not (Test-Path -LiteralPath $KeyPath)) {
         Write-Step "Creating SSH key $KeyPath"
@@ -319,6 +344,11 @@ function Register-QaHyperVSocket([int] $Port) {
     Set-ItemProperty -LiteralPath $key -Name 'ElementName' -Value 'WPF Tools MCP'
 }
 
+function Unregister-QaHyperVSocket([int] $Port) {
+    $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices\$('{0:x8}' -f $Port)-facb-11e6-bd58-64006a7986d3"
+    if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key }
+}
+
 # Opens a PowerShell Direct session, and waits while the VM starts.
 function New-QaDirectSession([string] $VmName, [pscredential] $Credential, [TimeSpan] $Timeout) {
     $state = @{ Session = $null; Problem = $null }
@@ -370,16 +400,34 @@ function Copy-QaDirectFolder([System.Management.Automation.Runspaces.PSSession] 
     }
 }
 
+# Runs the -AppSetup script until it needs no more restarts of Windows. $Run runs
+# it once and returns the exit code, and $Restart restarts Windows.
+function Invoke-QaAppSetup([string] $Path, [scriptblock] $Run, [scriptblock] $Restart) {
+    $maxRestarts = 3
+    $file = Split-Path $Path -Leaf
+    for ($restarts = 0; ; $restarts++) {
+        Write-Step "Running $file on the machine"
+        if ((& $Run) -ne 3010) { return }
+        if ($restarts -eq $maxRestarts) {
+            throw "$file still asks for a restart (exit code 3010) after $maxRestarts restarts. It runs again after each restart, and must return 0 when nothing is left to do."
+        }
+        & $Restart
+    }
+}
+
 # Runs a script file in the VM, shows its output, and returns its exit code: 0,
-# or 3010 if Windows must restart.
-function Invoke-QaDirectScript([System.Management.Automation.Runspaces.PSSession] $Session, [string] $Path, [string] $Directory) {
+# or 3010 if Windows must restart. -LogPath also saves the output.
+function Invoke-QaDirectScript([System.Management.Automation.Runspaces.PSSession] $Session, [string] $Path, [string] $Directory, [string] $LogPath) {
     $file = Split-Path $Path -Leaf
     Copy-Item -ToSession $Session -LiteralPath $Path -Destination "$Directory\$file" -Force
     Invoke-Command -Session $Session {
         param($path)
         & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $path 2>&1 | ForEach-Object { "$_" }
         $global:qaExitCode = $LASTEXITCODE
-    } -ArgumentList "$Directory\$file" | ForEach-Object { Write-Host "    $_" }
+    } -ArgumentList "$Directory\$file" | ForEach-Object {
+        Write-Host "    $_"
+        if ($LogPath) { Add-Content -LiteralPath $LogPath -Value $_ -Encoding utf8NoBOM }
+    }
     $code = Invoke-Command -Session $Session { $global:qaExitCode }
     if ($code -notin 0, 3010) { throw "$file failed in the VM with exit code $code." }
     return $code
@@ -640,28 +688,39 @@ function Get-QaHostAddress([string] $ComputerName) {
     }
 }
 
-# Returns one script that holds the guest scripts and runs Initialize-QaMachine.ps1.
+# Returns one script with the text of the guest scripts, so that the user can
+# read what it does. Initialize-QaMachine.ps1 becomes a function.
 function New-QaPreparationScript([string] $PublicKey, [string] $HostAddress, [bool] $AutoLogon, [bool] $DisableAutomaticUpdates) {
-    $lines = @(
+    $initialize = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'guest\Initialize-QaMachine.ps1') |
+        Where-Object { $_ -ne ". (Join-Path `$PSScriptRoot 'QaMachine.ps1')" }
+    @(
         '# Prepares this machine for QA runs with WPF Tools MCP. Run it once, as the QA'
         '# user, in an elevated Windows PowerShell.'
+        'param([securestring] $AutoLogonPassword)'
+        ''
         "`$ErrorActionPreference = 'Stop'"
-        "`$directory = Join-Path `$env:ProgramFiles 'WpfToolsMcp\initialize'"
-        'New-Item -ItemType Directory -Force -Path $directory | Out-Null'
-    )
-    foreach ($file in @('QaMachine.ps1', 'Initialize-QaMachine.ps1')) {
-        $content = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot "guest\$file")))
-        $lines += "[IO.File]::WriteAllBytes((Join-Path `$directory '$file'), [Convert]::FromBase64String('$content'))"
-    }
-    $lines += "`$arguments = @{ AuthorizedKey = '$($PublicKey.Replace("'", "''"))'; DisableAutomaticUpdates = `$$DisableAutomaticUpdates }"
-    if ($HostAddress) { $lines += "`$arguments.AllowSshFrom = '$HostAddress'" }
-    if ($AutoLogon) { $lines += "`$arguments.AutoLogonPassword = Read-Host -AsSecureString `"Password of `$env:USERNAME, for the automatic logon`"" }
-    $lines += @(
-        'try { & (Join-Path $directory ''Initialize-QaMachine.ps1'') @arguments }'
-        'finally { Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue }'
+        "`$arguments = @{ AuthorizedKey = '$($PublicKey.Replace("'", "''"))'; DisableAutomaticUpdates = `$$DisableAutomaticUpdates }"
+        if ($HostAddress) { "`$arguments.AllowSshFrom = '$HostAddress'" }
+        if ($AutoLogon) {
+            'if (-not $AutoLogonPassword -and $env:WPF_QA_PASSWORD) { $AutoLogonPassword = ConvertTo-SecureString $env:WPF_QA_PASSWORD -AsPlainText -Force }'
+            'if (-not $AutoLogonPassword) {'
+            '    if ($Host.Name -eq ''ServerRemoteHost'' -or [Console]::IsInputRedirected -or -not [Environment]::UserInteractive) {'
+            '        throw ''The automatic logon needs the password of the QA user, and nobody can type it here. Use -AutoLogonPassword, or set the environment variable WPF_QA_PASSWORD.'''
+            '    }'
+            '    $AutoLogonPassword = Read-Host -AsSecureString "Password of $env:USERNAME, for the automatic logon"'
+            '}'
+            '$arguments.AutoLogonPassword = $AutoLogonPassword'
+        }
+        ''
+        Get-Content -LiteralPath (Join-Path $PSScriptRoot 'guest\QaMachine.ps1')
+        ''
+        'function Initialize-QaMachine {'
+        $initialize
+        '}'
+        ''
+        'Initialize-QaMachine @arguments'
         "Write-Host 'This machine is ready. Run the setup command on the host again.'"
     )
-    return $lines
 }
 
 # Runs guest/Initialize-QaMachine.ps1 over SSH, on a machine where SSH with the
@@ -758,6 +817,11 @@ public static class WpfQaCredentialStore
     }
 }
 
+function Remove-QaWindowsCredential([string] $Target) {
+    # cmdkey also fails if the credential does not exist, which is the goal.
+    $null = & cmdkey.exe "/delete:$Target" 2>&1
+}
+
 # Saves the guest credential for the SMB server in the Windows Credential
 # Manager, so that the host (and the MCP client) opens \\<address>\<share>
 # without a prompt.
@@ -807,19 +871,8 @@ function Invoke-McpRequest([Uri] $Url, [string] $Token, [string] $SessionId, [ha
 }
 
 function Get-QaServerEnvironment([Uri] $Url, [string] $Token) {
-    $init = Invoke-McpRequest $Url $Token $null @{
-        jsonrpc = '2.0'; id = 1; method = 'initialize'
-        params = @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'wpf-tools-mcp-qa-scripts'; version = '1' } }
-    }
-    $null = Invoke-McpRequest $Url $Token $init.SessionId @{ jsonrpc = '2.0'; method = 'notifications/initialized' }
-    $call = Invoke-McpRequest $Url $Token $init.SessionId @{
-        jsonrpc = '2.0'; id = 2; method = 'tools/call'; params = @{ name = 'get_server_environment'; arguments = @{} }
-    }
-    if ($call.Message.error) {
-        throw "get_server_environment failed: $($call.Message.error.message)"
-    }
-
-    return $call.Message.result.structuredContent
+    $call = New-QaToolCaller $Url $Token
+    return & $call 'get_server_environment' @{}
 }
 
 # Opens an MCP session and returns a script block that calls a tool:
@@ -903,27 +956,34 @@ function Close-QaBridge($Bridge) {
 # Waits until the server answers and reports an available desktop. $GetEnvironment
 # calls get_server_environment.
 function Wait-QaDesktopReady([scriptblock] $GetEnvironment, [TimeSpan] $Timeout, [string] $Description) {
-    $state = @{ Environment = $null; Problem = 'no answer yet' }
+    # A lock does not end by itself. Windows can report one for a moment during a logon.
+    $lockLimit = [TimeSpan]::FromSeconds(10)
+    $state = @{ Environment = $null; Problem = 'No answer yet.'; Locked = $null }
     try {
         Wait-Until {
             try {
                 $environment = & $GetEnvironment
-                if ($environment.interactiveDesktop.available) {
+                $desktop = $environment.interactiveDesktop
+                if ($desktop.available) {
                     $state.Environment = $environment
                     return $true
                 }
 
-                $state.Problem = "the desktop is not available: $($environment.interactiveDesktop.unavailableReason). $($environment.interactiveDesktop.detail)"
+                $state.Problem = "The desktop is not available: $($desktop.unavailableReason). $($desktop.detail)"
+                if ($desktop.unavailableReason -notin 'session_locked', 'session_disconnected') { $state.Locked = $null }
+                elseif (-not $state.Locked) { $state.Locked = [Diagnostics.Stopwatch]::StartNew() }
             }
             catch {
+                $state.Locked = $null
                 $state.Problem = $_.Exception.Message
             }
 
+            if ($state.Locked -and $state.Locked.Elapsed -ge $lockLimit) { throw 'The QA user must be logged on, with an unlocked desktop.' }
             return $false
         } $Timeout $Description 3
     }
     catch {
-        throw "$($_.Exception.Message) Last result: $($state.Problem) To restart the VM, run 'wpf-tools-mcp vm restart'."
+        throw "$($_.Exception.Message) $($state.Problem) To restart Windows on the machine, run 'wpf-tools-mcp vm restart'."
     }
 
     return $state.Environment
@@ -931,28 +991,54 @@ function Wait-QaDesktopReady([scriptblock] $GetEnvironment, [TimeSpan] $Timeout,
 
 # Waits until the server answers and reports an available desktop.
 function Wait-QaServerReady([Uri] $Url, [string] $Token, [TimeSpan] $Timeout) {
-    $state = @{ Environment = $null; Problem = 'no answer yet' }
+    $getEnvironment = {
+        # Without this check, a request to an address that does not answer takes 20 seconds.
+        $client = [Net.Sockets.TcpClient]::new()
+        try {
+            if (-not $client.ConnectAsync($Url.Host, $Url.Port).Wait(3000)) { throw 'no answer' }
+        }
+        catch {
+            throw "Nothing answers at $($Url.Host):$($Url.Port). Check that the machine runs and still has this address. If you returned it to a state from before the setup, run 'wpf-tools-mcp vm setup' again."
+        }
+        finally {
+            $client.Dispose()
+        }
+        Get-QaServerEnvironment $Url $Token
+    }
+    return Wait-QaDesktopReady $getEnvironment $Timeout "the MCP server at $Url"
+}
+
+# Connects to the server of a QA machine. Returns an object with Call, a script
+# block that calls a tool: & $server.Call <name> <arguments>. Close it with
+# Close-QaServer, which also lets other MCP clients use the machine.
+function Open-QaServer([pscustomobject] $Info, [string] $ServerDirectory) {
+    $listen = Get-QaInfoValue $Info 'listen'
+    if (-not $listen) { throw "The MCP server is not installed on '$($Info.vmName)' yet." }
+    if ($listen -eq 'HyperV') {
+        $bridge = Open-QaBridge $Info $ServerDirectory
+        return [pscustomobject]@{ Call = $bridge.Call; Bridge = $bridge; Connection = $null }
+    }
+
+    $token = Get-QaAccessToken (Join-Path (Get-QaVmStateDirectory $Info.vmName) 'http-token.xml')
+    $connection = Open-QaServerConnection $Info $Info.address $Info.port $listen
     try {
-        Wait-Until {
-            try {
-                $environment = Get-QaServerEnvironment $Url $Token
-                if ($environment.interactiveDesktop.available) {
-                    $state.Environment = $environment
-                    return $true
-                }
-
-                $state.Problem = "the desktop is not available: $($environment.interactiveDesktop.unavailableReason). $($environment.interactiveDesktop.detail)"
-            }
-            catch {
-                $state.Problem = $_.Exception.Message
-            }
-
-            return $false
-        } $Timeout "the MCP server at $Url" 3
+        return [pscustomobject]@{ Call = New-QaToolCaller $connection.Url $token; Bridge = $null; Connection = $connection }
     }
     catch {
-        throw "$($_.Exception.Message) Last result: $($state.Problem)"
+        Close-QaServerConnection $connection
+        throw
+    }
+}
+
+function Close-QaServer($Server) {
+    if (-not $Server) { return }
+    if ($Server.Bridge) {
+        # The server sees that the bridge disconnects.
+        Close-QaBridge $Server.Bridge
+        return
     }
 
-    return $state.Environment
+    try { $null = & $Server.Call 'vm_lease' @{ action = 'release' } }
+    catch { Write-Verbose "vm_lease: $($_.Exception.Message)" }
+    Close-QaServerConnection $Server.Connection
 }

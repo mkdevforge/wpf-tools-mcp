@@ -28,6 +28,11 @@ internal static class VmCommand
               --disable-automatic-updates  Turns Windows Update off on the machine.
               --no-auto-logon              Does not log the QA user on at every start.
               --ask-password               Asks for the QA user again, for example after a typo.
+              --credential-file <file>     Reads the QA user from a file instead of a prompt. Create it
+                                           with: Get-Credential | Export-Clixml <file>
+                                           Or set WPF_QA_USER and WPF_QA_PASSWORD in the environment.
+              --accept-new-host-key        Accepts a new SSH host key, for a machine that you installed
+                                           again or reset (not for Hyper-V).
 
           wpf-tools-mcp vm connect --name <name>
               The command for your MCP client, after a setup with --hyper-v-vm.
@@ -40,6 +45,13 @@ internal static class VmCommand
 
           wpf-tools-mcp vm reset --name <name>
               Restores the checkpoint "wpf-qa-clean" of a Hyper-V VM. Restarts other machines.
+
+          wpf-tools-mcp vm call --name <name> --tool <tool> [--arguments <JSON>]
+              Calls one MCP tool and writes the result as JSON, for scripts.
+
+          wpf-tools-mcp vm remove --name <name> [--local-only]
+              Removes the server and its settings from the machine and from this computer. The VM
+              stays. --local-only is for a machine that no longer exists.
 
         The machine needs Windows 10 or 11 (x64) and a QA user who is an administrator.
         This computer needs PowerShell 7.3 or later, and the OpenSSH client for --computer-name.
@@ -69,6 +81,8 @@ internal static class VmCommand
             "check" => ("Test-WpfQaMachine.ps1", ["-ProbeDirectory", probe, "-ServerDirectory", server]),
             "restart" => ("Reset-WpfQaVm.ps1", ["-Restart", "-ServerDirectory", server]),
             "reset" => ("Reset-WpfQaVm.ps1", ["-ServerDirectory", server]),
+            "call" => ("Invoke-WpfQaTool.ps1", ["-ServerDirectory", server]),
+            "remove" => ("Remove-WpfQaMachine.ps1", []),
             _ => null
         };
         if (command is not { } selected)
@@ -79,7 +93,7 @@ internal static class VmCommand
         }
 
         var startInfo = new ProcessStartInfo("pwsh") { UseShellExecute = false };
-        foreach (var argument in (string[])["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(scripts, selected.Script),
+        foreach (var argument in (string[])["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(scripts, "Invoke-VmCommand.ps1"), selected.Script,
                      .. args.Skip(1).Select(ToPowerShellArgument), .. selected.Defaults])
         {
             startInfo.ArgumentList.Add(argument);
