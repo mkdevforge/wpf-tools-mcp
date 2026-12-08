@@ -22,6 +22,7 @@ available desktop. A restart needs automatic logon (Register-WpfQaMachine.ps1
 param(
     [Alias('Name')] [string] $VmName = 'wpf-tools-qa',
     [switch] $Restart,
+    [string] $ServerDirectory,
     [ValidateRange(1, 60)] [int] $TimeoutMinutes = 10
 )
 
@@ -31,13 +32,39 @@ $PSNativeCommandArgumentPassing = 'Standard'
 
 $info = Read-QaMachineInfo $VmName
 $stateDir = Get-QaVmStateDirectory $VmName
-$token = Get-QaAccessToken (Join-Path $stateDir 'http-token.xml')
 $port = (Get-QaInfoValue $info 'port') ?? 5765
 $listen = (Get-QaInfoValue $info 'listen') ?? 'Network'
 $snapshot = Get-QaInfoValue $info 'snapshot'
 $timeout = [TimeSpan]::FromMinutes($TimeoutMinutes)
 $started = [Diagnostics.Stopwatch]::StartNew()
 
+if ($listen -eq 'HyperV') {
+    if (-not (Test-QaElevated)) { throw 'This command needs administrator rights. Open PowerShell as administrator and run it again.' }
+    if ($Restart -or -not $snapshot) {
+        Start-HyperVVm $info.hyperVVmName
+        $credential = Import-Clixml -LiteralPath (Join-Path $stateDir 'guest-credential.xml')
+        $session = New-QaDirectSession $info.hyperVVmName $credential $timeout
+        Remove-PSSession (Restart-QaDirectGuest $session $info.hyperVVmName $credential $timeout)
+    }
+    else {
+        Write-Step "Restoring the checkpoint '$snapshot'"
+        Restore-HyperVCheckpoint $info.hyperVVmName $snapshot
+    }
+
+    $bridge = Open-QaBridge $info $ServerDirectory
+    try {
+        $call = $bridge.Call
+        $environment = Wait-QaDesktopReady { & $call 'get_server_environment' @{} } ($timeout - $started.Elapsed) "the MCP server in '$VmName'"
+    }
+    finally {
+        Close-QaBridge $bridge
+    }
+
+    Write-Step "The server is ready after $([int]$started.Elapsed.TotalSeconds) seconds."
+    return
+}
+
+$token = Get-QaAccessToken (Join-Path $stateDir 'http-token.xml')
 switch ($info.kind) {
     'vmware' {
         $vmware = Find-VMware

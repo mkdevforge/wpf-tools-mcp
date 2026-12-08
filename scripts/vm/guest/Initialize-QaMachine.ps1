@@ -9,8 +9,9 @@ user must be an administrator. Register-WpfQaMachine.ps1 on the host runs it
 for you in a local Hyper-V VM.
 
 The script:
-- installs and starts OpenSSH Server and authorizes the host's public key,
-- in a Hyper-V VM, allows SSH from the local subnet on every network type,
+- with -AuthorizedKey, installs and starts OpenSSH Server and authorizes the
+  host's public key,
+- with -AuthorizedKey in a Hyper-V VM, allows SSH from the local subnet on every network type,
 - with -AllowSshFrom, allows SSH from that address on every network type,
 - keeps the desktop of the current user awake and unlocked, without screen
   saver or notifications,
@@ -27,7 +28,7 @@ powershell -ExecutionPolicy Bypass -File Initialize-QaMachine.ps1 -AuthorizedKey
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [string] $AuthorizedKey,
+    [string] $AuthorizedKey,
     [securestring] $AutoLogonPassword,
     [switch] $DisableAutomaticUpdates,
     [string] $AllowSshFrom,
@@ -41,7 +42,7 @@ if (-not (Test-QaAdministrator)) {
     throw 'Run this script in an elevated PowerShell, as the QA user. The QA user must be an administrator.'
 }
 
-if ($AuthorizedKey -notmatch '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+) [A-Za-z0-9+/=]+( .*)?$') {
+if ($AuthorizedKey -and $AuthorizedKey -notmatch '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+) [A-Za-z0-9+/=]+( .*)?$') {
     throw 'The authorized key is not an OpenSSH public key. Pass the content of the .pub file.'
 }
 
@@ -65,12 +66,14 @@ if ($DisableAutomaticUpdates) {
     Disable-QaAutomaticUpdates
 }
 
-Enable-QaOpenSsh -AuthorizedKeys @($AuthorizedKey)
-if ($Hypervisor -eq 'HyperV') {
-    Enable-QaHyperVSshAccess
-}
-if ($AllowSshFrom) {
-    Enable-QaHostSshAccess -Address $AllowSshFrom
+if ($AuthorizedKey) {
+    Enable-QaOpenSsh -AuthorizedKeys @($AuthorizedKey)
+    if ($Hypervisor -eq 'HyperV') {
+        Enable-QaHyperVSshAccess
+    }
+    if ($AllowSshFrom) {
+        Enable-QaHostSshAccess -Address $AllowSshFrom
+    }
 }
 Set-QaDesktopSession
 
@@ -90,5 +93,5 @@ if ($Hypervisor -ne 'None') {
     hypervisor = $Hypervisor
     autoLogon = [bool]$AutoLogonPassword
     automaticUpdatesDisabled = [bool]$DisableAutomaticUpdates
-    sshd = (Get-Service -Name sshd).Status.ToString()
+    sshd = "$((Get-Service -Name sshd -ErrorAction SilentlyContinue).Status)"
 } | ConvertTo-Json -Compress | ConvertTo-AsciiJson

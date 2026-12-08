@@ -311,6 +311,127 @@ function Restore-HyperVCheckpoint([string] $VmName, [string] $Name) {
     Start-HyperVVm $VmName
 }
 
+# Lets host users without administrator rights connect to the Hyper-V socket of
+# the MCP server. The ID is the Hyper-V template for port numbers.
+function Register-QaHyperVSocket([int] $Port) {
+    $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices\$('{0:x8}' -f $Port)-facb-11e6-bd58-64006a7986d3"
+    if (-not (Test-Path -LiteralPath $key)) { $null = New-Item -Path $key }
+    Set-ItemProperty -LiteralPath $key -Name 'ElementName' -Value 'WPF Tools MCP'
+}
+
+# Opens a PowerShell Direct session, and waits while the VM starts.
+function New-QaDirectSession([string] $VmName, [pscredential] $Credential, [TimeSpan] $Timeout) {
+    $state = @{ Session = $null; Problem = $null }
+    try {
+        Wait-Until {
+            try {
+                $state.Session = New-PSSession -VMName $VmName -Credential $Credential -ErrorAction Stop
+                return $true
+            }
+            catch {
+                $state.Problem = $_.Exception.Message
+                # A wrong password does not become correct.
+                if ($state.Problem -match 'credential') { throw "The VM '$VmName' does not accept the user name or password of $($Credential.UserName). Run the command again with --ask-password." }
+                return $false
+            }
+        } $Timeout "PowerShell Direct in the VM '$VmName'" 5
+    }
+    catch {
+        throw "$($_.Exception.Message)$(if ($state.Problem -and $state.Problem -notmatch 'credential') { " Last result: $($state.Problem)" })"
+    }
+
+    return $state.Session
+}
+
+# Creates an empty folder in the VM that only administrators can change.
+function Reset-QaDirectFolder([System.Management.Automation.Runspaces.PSSession] $Session, [string] $Directory) {
+    Invoke-Command -Session $Session {
+        param($directory)
+        $ErrorActionPreference = 'Stop'
+        if (Test-Path -LiteralPath $directory) { Remove-Item -LiteralPath $directory -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $directory | Out-Null
+        icacls.exe $directory /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+        if ($LASTEXITCODE) { throw "icacls failed on '$directory'." }
+    } -ArgumentList $Directory
+}
+
+# Copies a folder to the VM, file by file, so that an error names the file.
+function Copy-QaDirectFolder([System.Management.Automation.Runspaces.PSSession] $Session, [string] $Source, [string] $Destination) {
+    $files = @(Get-ChildItem -LiteralPath $Source -Recurse -File -Force | ForEach-Object {
+        [pscustomobject]@{ Path = $_.FullName; Target = Join-Path $Destination ([IO.Path]::GetRelativePath($Source, $_.FullName)) }
+    })
+    Invoke-Command -Session $Session {
+        param([string[]] $directories)
+        $directories | ForEach-Object { New-Item -ItemType Directory -Force -Path $_ -ErrorAction Stop | Out-Null }
+    } -ArgumentList (, @($files | ForEach-Object { Split-Path $_.Target } | Sort-Object -Unique))
+    foreach ($file in $files) {
+        try { Copy-Item -ToSession $Session -LiteralPath $file.Path -Destination $file.Target -Force }
+        catch { throw "Windows could not copy '$($file.Path)' to the VM: $($_.Exception.Message) If an antivirus program blocked the file, allow it there." }
+    }
+}
+
+# Runs a script file in the VM, shows its output, and returns its exit code: 0,
+# or 3010 if Windows must restart.
+function Invoke-QaDirectScript([System.Management.Automation.Runspaces.PSSession] $Session, [string] $Path, [string] $Directory) {
+    $file = Split-Path $Path -Leaf
+    Copy-Item -ToSession $Session -LiteralPath $Path -Destination "$Directory\$file" -Force
+    Invoke-Command -Session $Session {
+        param($path)
+        & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $path 2>&1 | ForEach-Object { "$_" }
+        $global:qaExitCode = $LASTEXITCODE
+    } -ArgumentList "$Directory\$file" | ForEach-Object { Write-Host "    $_" }
+    $code = Invoke-Command -Session $Session { $global:qaExitCode }
+    if ($code -notin 0, 3010) { throw "$file failed in the VM with exit code $code." }
+    return $code
+}
+
+# Restarts Windows in the VM and returns a new session. The boot time proves the
+# restart.
+function Restart-QaDirectGuest(
+    [System.Management.Automation.Runspaces.PSSession] $Session,
+    [string] $VmName,
+    [pscredential] $Credential,
+    [TimeSpan] $Timeout) {
+    $bootTime = { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('o') }
+    $before = Invoke-Command -Session $Session $bootTime
+    Write-Step "Restarting Windows in '$VmName'"
+    Invoke-Command -Session $Session { shutdown.exe /r /t 2 /f /d p:4:1 /c 'WPF Tools MCP QA' }
+    Remove-PSSession $Session
+    $state = @{ Session = $null }
+    Wait-Until {
+        try {
+            $state.Session = New-PSSession -VMName $VmName -Credential $Credential -ErrorAction Stop
+            if ((Invoke-Command -Session $state.Session $bootTime -ErrorAction Stop) -ne $before) { return $true }
+            Remove-PSSession $state.Session
+        }
+        catch {
+            Write-Verbose "PowerShell Direct: $($_.Exception.Message)"
+        }
+
+        return $false
+    } $Timeout "Windows in '$VmName' to restart" 3
+    return $state.Session
+}
+
+# Downloads the installer of a .NET 10 runtime to this computer.
+function Get-QaRuntimeInstaller([string] $Runtime) {
+    $file = @{
+        'Microsoft.WindowsDesktop.App' = 'windowsdesktop-runtime-win-x64.exe'
+        'Microsoft.AspNetCore.App' = 'aspnetcore-runtime-win-x64.exe'
+    }[$Runtime]
+    $cache = Join-Path $env:LOCALAPPDATA 'WpfToolsMcp\vm-cache'
+    New-Item -ItemType Directory -Force -Path $cache | Out-Null
+    $path = Join-Path $cache "10-$file"
+    if (-not (Test-Path -LiteralPath $path) -or ((Get-Date) - (Get-Item -LiteralPath $path).LastWriteTime).TotalDays -gt 30) {
+        Write-Step "Downloading $file"
+        Invoke-WebRequest -Uri "https://aka.ms/dotnet/10.0/$file" -OutFile "$path.partial"
+        Move-Item -LiteralPath "$path.partial" -Destination $path -Force
+    }
+
+    # guest/Install-Runtimes.ps1 checks the signature before it runs the file.
+    return $path
+}
+
 # ---------------------------------------------------------------------------
 # SSH
 
@@ -484,7 +605,8 @@ function Invoke-QaMachineInitialization(
     $output = Invoke-Command -Session $Session -ScriptBlock {
         param($directory, $key, $password, $disableUpdates)
         Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
-        $arguments = @{ AuthorizedKey = $key; DisableAutomaticUpdates = $disableUpdates }
+        $arguments = @{ DisableAutomaticUpdates = $disableUpdates }
+        if ($key) { $arguments.AuthorizedKey = $key }
         if ($password) { $arguments.AutoLogonPassword = $password }
         try {
             & (Join-Path $directory 'Initialize-QaMachine.ps1') @arguments
@@ -721,6 +843,90 @@ function New-QaToolCaller([Uri] $Url, [string] $Token) {
         if ($result.isError) { throw "$Name failed: $($result.structuredContent.error.code): $($result.structuredContent.error.detail)" }
         return $result.structuredContent
     }.GetNewClosure()
+}
+
+# Connects to a Hyper-V VM in the same way as an MCP client: through the stdio
+# bridge. Returns an object with Call, which works like New-QaToolCaller, and
+# Process, which Close-QaBridge stops.
+function Open-QaBridge([pscustomobject] $Info, [string] $ServerDirectory) {
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $ServerDirectory 'WpfToolsMcp.McpServer.exe'))
+    $stateDir = Get-QaVmStateDirectory $Info.vmName
+    foreach ($argument in @('--connect-hyperv-vm', $Info.hyperVVmId, '--hyperv-port', "$($Info.port)",
+            '--http-token-file', (Join-Path $stateDir 'http-token.txt'), '--shared-folder', $Info.sharedFolder)) {
+        $start.ArgumentList.Add($argument)
+    }
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.StandardInputEncoding = $start.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+    $process = [Diagnostics.Process]::Start($start)
+    $null = $process.StandardError.ReadToEndAsync()
+
+    $send = {
+        param([string] $Method, [hashtable] $Parameters, [bool] $IsRequest = $true)
+        $message = @{ jsonrpc = '2.0'; method = $Method; params = $Parameters }
+        if ($IsRequest) { $message.id = 1 }
+        $process.StandardInput.WriteLine(($message | ConvertTo-Json -Depth 10 -Compress))
+        $process.StandardInput.Flush()
+        while ($IsRequest) {
+            $line = $process.StandardOutput.ReadLine()
+            if ($null -eq $line) { throw 'The connection to the VM ended.' }
+            $answer = $line | ConvertFrom-Json -Depth 100
+            if ($answer.id -ne 1) { continue }
+            if ($answer.error) { throw $answer.error.message }
+            return $answer.result
+        }
+    }.GetNewClosure()
+    $state = @{ Initialized = $false }
+    $call = {
+        param([string] $Name, [hashtable] $Arguments)
+        if (-not $state.Initialized) {
+            $null = & $send 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'wpf-tools-mcp-qa-scripts'; version = '1' } }
+            & $send 'notifications/initialized' @{} $false
+            $state.Initialized = $true
+        }
+        $result = & $send 'tools/call' @{ name = $Name; arguments = $Arguments }
+        if ($result.isError) { throw "$Name failed: $($result.structuredContent.error.code): $($result.structuredContent.error.detail)" }
+        return $result.structuredContent
+    }.GetNewClosure()
+    return [pscustomobject]@{ Call = $call; Process = $process }
+}
+
+function Close-QaBridge($Bridge) {
+    if ($Bridge -and -not $Bridge.Process.HasExited) {
+        $Bridge.Process.StandardInput.Close()
+        if (-not $Bridge.Process.WaitForExit(5000)) { $Bridge.Process.Kill() }
+    }
+}
+
+# Waits until the server answers and reports an available desktop. $GetEnvironment
+# calls get_server_environment.
+function Wait-QaDesktopReady([scriptblock] $GetEnvironment, [TimeSpan] $Timeout, [string] $Description) {
+    $state = @{ Environment = $null; Problem = 'no answer yet' }
+    try {
+        Wait-Until {
+            try {
+                $environment = & $GetEnvironment
+                if ($environment.interactiveDesktop.available) {
+                    $state.Environment = $environment
+                    return $true
+                }
+
+                $state.Problem = "the desktop is not available: $($environment.interactiveDesktop.unavailableReason). $($environment.interactiveDesktop.detail)"
+            }
+            catch {
+                $state.Problem = $_.Exception.Message
+            }
+
+            return $false
+        } $Timeout $Description 3
+    }
+    catch {
+        throw "$($_.Exception.Message) Last result: $($state.Problem) To restart the VM, run 'wpf-tools-mcp vm restart'."
+    }
+
+    return $state.Environment
 }
 
 # Waits until the server answers and reports an available desktop.

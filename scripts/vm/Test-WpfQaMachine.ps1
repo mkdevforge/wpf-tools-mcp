@@ -16,7 +16,9 @@ wpf-tools-mcp vm check --name my-vm
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [Alias('Name')] [string] $VmName,
-    [string] $ProbeDirectory
+    [string] $ProbeDirectory,
+    [string] $ServerDirectory,
+    [ValidateRange(1, 60)] [int] $TimeoutMinutes = 1
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,8 +29,9 @@ $probeName = 'WpfToolsMcp.TestApp.Minimal'
 $info = Read-QaMachineInfo $VmName
 $address = Get-QaInfoValue $info 'address'
 $sharedFolder = Get-QaInfoValue $info 'sharedFolder'
-if (-not $address -or -not $sharedFolder) { throw "The MCP server is not installed on '$VmName' yet." }
-$token = Get-QaAccessToken (Join-Path (Get-QaVmStateDirectory $VmName) 'http-token.xml')
+$hyperV = (Get-QaInfoValue $info 'listen') -eq 'HyperV'
+if ((-not $address -and -not $hyperV) -or -not $sharedFolder) { throw "The MCP server is not installed on '$VmName' yet." }
+$timeout = [TimeSpan]::FromMinutes($TimeoutMinutes)
 
 $published = $null
 if (-not $ProbeDirectory) {
@@ -38,20 +41,33 @@ if (-not $ProbeDirectory) {
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed: $($output -join [Environment]::NewLine)" }
 }
 
-$hostProbe = Join-Path $sharedFolder "apps\wpf-tools-mcp-check-$([guid]::NewGuid().ToString('N'))"
+$hostProbe = $null
 $connection = $null
+$bridge = $null
 $call = $null
 $session = $null
 try {
-    $connection = Open-QaServerConnection $info $address $info.port $info.listen
-    $environment = Wait-QaServerReady $connection.Url $token ([TimeSpan]::FromMinutes(3))
+    if ($hyperV) {
+        $bridge = Open-QaBridge $info $ServerDirectory
+        $call = $bridge.Call
+        $environment = Wait-QaDesktopReady { & $call 'get_server_environment' @{} } $timeout "the MCP server in '$VmName'"
+    }
+    else {
+        $token = Get-QaAccessToken (Join-Path (Get-QaVmStateDirectory $VmName) 'http-token.xml')
+        $connection = Open-QaServerConnection $info $address $info.port $info.listen
+        $environment = Wait-QaServerReady $connection.Url $token $timeout
+    }
     Write-Step "Check: MCP server and unlocked desktop: ok (WPF render tier $($environment.rendering.wpfRenderTier))"
 
-    Copy-Item -LiteralPath $ProbeDirectory -Destination $hostProbe -Recurse
-    Write-Step 'Check: shared folder: ok'
+    if (-not $hyperV) {
+        $hostProbe = Join-Path $sharedFolder "apps\wpf-tools-mcp-check-$([guid]::NewGuid().ToString('N'))"
+        Copy-Item -LiteralPath $ProbeDirectory -Destination $hostProbe -Recurse
+        Write-Step 'Check: shared folder: ok'
+        $call = New-QaToolCaller $connection.Url $token
+    }
 
-    $call = New-QaToolCaller $connection.Url $token
-    $session = (& $call 'launch_app' @{ exePath = Join-Path $hostProbe "$probeName.exe" }).sessionId
+    # With a Hyper-V socket, launch_app copies the application to the VM.
+    $session = (& $call 'launch_app' @{ exePath = Join-Path ($hostProbe ?? $ProbeDirectory) "$probeName.exe" }).sessionId
     # This tool works only with the WPF agent, in both tool profiles.
     $null = & $call 'get_computed_properties' @{ sessionId = $session; locator = @{ xpath = '/Window' }; propertyNames = @('Width') }
     Write-Step 'Check: start and inspect a WPF application: ok'
@@ -83,7 +99,8 @@ finally {
         catch { Write-Warning "The test application did not close: $($_.Exception.Message)" }
     }
     Close-QaServerConnection $connection
-    Remove-Item -LiteralPath $hostProbe -Recurse -Force -ErrorAction SilentlyContinue
+    Close-QaBridge $bridge
+    if ($hostProbe) { Remove-Item -LiteralPath $hostProbe -Recurse -Force -ErrorAction SilentlyContinue }
     if ($published) { Remove-Item -LiteralPath $published -Recurse -Force -ErrorAction SilentlyContinue }
 }
 

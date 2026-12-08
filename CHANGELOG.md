@@ -7,6 +7,15 @@ affect packaging, CI, licensing, or compatibility.
 
 ## [Unreleased]
 
+- Added `wpf-tools-mcp vm setup --hyper-v-vm <name>` for a Hyper-V VM on the same
+  computer. The VM needs no IP address, internet connection, SSH, or shared
+  folder. Setup needs administrator rights. MCP clients do not.
+- Added `wpf-tools-mcp vm connect`, the stdio command for MCP clients of such a
+  VM. `launch_app` accepts the path of a build on the host and copies its folder
+  to the VM. Screenshots and other files come back to the host.
+- Added `wpf-tools-mcp vm reset`, which restores the checkpoint of a Hyper-V VM.
+- `vm check` now fails after one minute instead of three when the server does
+  not answer or the desktop is locked.
 - Fixed `get_binding_errors` and `get_validation_errors`: they reported a
   complete scan when the depth limit cut it. They now set `scanComplete` to
   `false` and report `maxDepth`. The defaults now cover 200 levels and 20,000

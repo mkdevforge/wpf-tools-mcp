@@ -113,7 +113,7 @@ if ($AppSetup) {
 }
 
 Write-Step 'Checking the machine with a test application'
-$test = @{ VmName = $Name }
+$test = @{ VmName = $Name; TimeoutMinutes = 10 }
 if ($ProbeDirectory) { $test.ProbeDirectory = $ProbeDirectory }
 & (Join-Path $PSScriptRoot 'Test-WpfQaMachine.ps1') @test
 
