@@ -10,7 +10,7 @@ namespace WpfToolsMcp.Agent;
 
 internal static partial class WpfVisualTreeInspector
 {
-    private const int MaxValidationDepth = 100;
+    private const int MaxValidationDepth = 1000;
     private const int MaxValidationWarnings = 20;
     private const int MaxValidationWarningLength = 1000;
     private const int MaxValidationRootXPathLength = 2000;
@@ -56,11 +56,7 @@ internal static partial class WpfVisualTreeInspector
         var scanComplete = true;
         var errorBudgetExceeded = false;
         var nodeBudgetExceeded = false;
-        var depthBudgetExceeded = requestedDepth > MaxValidationDepth;
-        if (depthBudgetExceeded)
-        {
-            scanComplete = false;
-        }
+        var depthBudgetExceeded = false;
 
         var stack = new Stack<(DependencyObject Element, string XPath, int RemainingDepth)>();
         stack.Push((rootObject, rootXPath, depth));
@@ -150,11 +146,6 @@ internal static partial class WpfVisualTreeInspector
                 }
             }
 
-            if (remainingDepth <= 1)
-            {
-                continue;
-            }
-
             DependencyObject[] rawChildren;
             try
             {
@@ -179,6 +170,13 @@ internal static partial class WpfVisualTreeInspector
 
             if (rawChildren.Length == 0)
             {
+                continue;
+            }
+
+            if (remainingDepth <= 1)
+            {
+                scanComplete = false;
+                depthBudgetExceeded = true;
                 continue;
             }
 

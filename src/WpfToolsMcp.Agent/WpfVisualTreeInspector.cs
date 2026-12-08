@@ -3720,7 +3720,7 @@ internal static partial class WpfVisualTreeInspector
         var depth = request.Depth <= 0 ? 1 : request.Depth;
         var maxErrors = Math.Clamp(request.MaxErrors, 1, 5000);
         var maxNodes = Math.Clamp(request.MaxNodes, 1, 200_000);
-        const bool visibleOnly = true;
+        var visibleOnly = request.VisibleOnly;
 
         var window = ResolveWindow(request.WindowHandle);
         using var treeService = new VisualTreeService();
@@ -3738,6 +3738,7 @@ internal static partial class WpfVisualTreeInspector
         var scannedNodes = 0;
         var discoveredErrors = 0;
         var nodeScanComplete = true;
+        var depthLimitReached = false;
         var propertyInspectionComplete = true;
 
         var stack = new Stack<(DependencyObject Element, string XPath, int RemainingDepth)>();
@@ -3770,14 +3771,15 @@ internal static partial class WpfVisualTreeInspector
             discoveredErrors += discovery.DiscoveredErrors;
             propertyInspectionComplete &= discovery.InspectionComplete;
 
-            if (remainingDepth <= 1)
+            var rawChildren = GetChildrenWpf(current, treeService, visibleOnly, includeOffViewport: true, viewportBounds: null);
+            if (rawChildren.Length == 0)
             {
                 continue;
             }
 
-            var rawChildren = GetChildrenWpf(current, treeService, visibleOnly, includeOffViewport: true, viewportBounds: null);
-            if (rawChildren.Length == 0)
+            if (remainingDepth <= 1)
             {
+                depthLimitReached = true;
                 continue;
             }
 
@@ -3812,10 +3814,15 @@ internal static partial class WpfVisualTreeInspector
             }
         }
 
-        var truncatedReasons = new List<string>(3);
+        var truncatedReasons = new List<string>(4);
         if (discoveredErrors > errors.Count)
         {
             truncatedReasons.Add("maxErrors");
+        }
+
+        if (depthLimitReached)
+        {
+            truncatedReasons.Add("maxDepth");
         }
 
         if (!nodeScanComplete)
@@ -3837,7 +3844,7 @@ internal static partial class WpfVisualTreeInspector
             WindowHandleUsed = GetWindowHandle(window),
             ReturnedErrors = errors.Count,
             DiscoveredErrors = discoveredErrors,
-            ScanComplete = nodeScanComplete && propertyInspectionComplete,
+            ScanComplete = nodeScanComplete && !depthLimitReached && propertyInspectionComplete,
             TruncatedReasons = truncatedReasons.Count > 0 ? truncatedReasons : null
         };
     }

@@ -7,6 +7,13 @@ affect packaging, CI, licensing, or compatibility.
 
 ## [Unreleased]
 
+- Fixed `get_binding_errors` and `get_validation_errors`: they reported a
+  complete scan when the depth limit cut it. They now set `scanComplete` to
+  `false` and report `maxDepth`. The defaults now cover 200 levels and 20,000
+  elements.
+- `get_binding_errors` in the `diagnostics` profile can include hidden elements
+  with `visibleOnly: false`.
+
 ## [0.1.0-preview.29] - 2026-12-08
 
 - Added `wpf-tools-mcp vm setup`, `vm check`, and `vm restart` to run the server

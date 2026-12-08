@@ -436,7 +436,7 @@ public static class CoreWpfDiagnosticsTools
         [Description("Session ID")] string sessionId,
         [Description("Optional native window handle")] long? windowHandle = null,
         [Description("Optional WPF XPath root")] string? rootXPath = null,
-        [Description("Maximum depth")] int depth = 6,
+        [Description("Maximum depth")] int depth = 200,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
         {
@@ -448,25 +448,25 @@ public static class CoreWpfDiagnosticsTools
                     depth,
                     visibleOnly: false,
                     maxErrors: 100,
-                    maxNodes: 2000,
+                    maxNodes: 20_000,
                     maxValueLength: 500,
                     cancellationToken),
                 cancellationToken);
         });
 
-    [McpServerTool(Name = "get_binding_errors", UseStructuredContent = true), Description("List WPF binding errors in the visual tree.")]
+    [McpServerTool(Name = "get_binding_errors", UseStructuredContent = true), Description("List binding errors of visible WPF elements. Check scanComplete: false means that the scan did not cover the full scope.")]
     public static Task<GetBindingErrorsResponse> GetBindingErrors(
         SessionManager sessions,
         [Description("Session ID")] string sessionId,
         [Description("Optional native window handle")] long? windowHandle = null,
         [Description("Optional WPF XPath root")] string? rootXPath = null,
-        [Description("Maximum depth")] int depth = 6,
+        [Description("Maximum depth")] int depth = 200,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
         {
             var (automation, effectiveWindowHandle) = sessions.GetController(sessionId, windowHandle);
             return automation.RunExclusiveAsync(
-                () => automation.GetBindingErrorsAsync(effectiveWindowHandle, rootXPath, depth, maxErrors: 200, maxNodes: 2000, cancellationToken),
+                () => automation.GetBindingErrorsAsync(effectiveWindowHandle, rootXPath, depth, maxErrors: 200, maxNodes: 20_000, cancellationToken),
                 cancellationToken);
         });
 

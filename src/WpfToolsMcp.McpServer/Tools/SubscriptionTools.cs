@@ -110,7 +110,7 @@ public static class SubscriptionTools
         [Description("Session ID")] string sessionId,
         [Description("Native window handle")] long? windowHandle = null,
         [Description("Optional WPF XPath root for subtree")] string? rootXPath = null,
-        [Description("Maximum depth (1 = root only)")] int depth = 12,
+        [Description("Maximum depth (1 = root only)")] int depth = 200,
         [Description("Maximum errors returned per scan")] int maxErrors = 200,
         [Description("Maximum nodes scanned per scan")] int maxNodes = 5000,
         [Description("Polling interval (ms)")] int pollIntervalMs = 1000,

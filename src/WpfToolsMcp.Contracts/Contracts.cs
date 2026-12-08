@@ -1409,9 +1409,10 @@ public sealed record GetBindingInfoResponse(
 public sealed record GetBindingErrorsRequest(
     long? WindowHandle = null,
     string? RootXPath = null,
-    int Depth = 6,
+    int Depth = 200,
     int MaxErrors = 200,
-    int MaxNodes = 2000);
+    int MaxNodes = 20_000,
+    bool VisibleOnly = true);
 
 public sealed record BindingErrorInfo(
     string ElementXPath,
@@ -1444,10 +1445,10 @@ public sealed record GetBindingErrorsResponse(
 public sealed record GetValidationErrorsRequest(
     long? WindowHandle = null,
     string? RootXPath = null,
-    int Depth = 6,
+    int Depth = 200,
     bool VisibleOnly = false,
     int MaxErrors = 100,
-    int MaxNodes = 2000,
+    int MaxNodes = 20_000,
     int MaxValueLength = 500);
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
