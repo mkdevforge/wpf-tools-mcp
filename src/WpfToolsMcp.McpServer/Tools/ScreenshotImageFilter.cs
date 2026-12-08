@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -29,11 +30,25 @@ internal static class ScreenshotImageFilter
                 result.StructuredContent is { ValueKind: JsonValueKind.Object } content &&
                 content.TryGetProperty("path", out var path))
             {
-                result.Content = [.. result.Content, CreateImage(ClientPathMap.Current.ToServer(path.GetString()!))];
+                result.Content = [.. result.Content, CreateContent(ClientPathMap.Current.ToServer(path.GetString()!))];
             }
 
             return result;
         };
+
+    /// <summary>Returns the picture, or a text that says why it is missing.</summary>
+    internal static ContentBlock CreateContent(string path)
+    {
+        try
+        {
+            return CreateImage(path);
+        }
+        // GDI+ reports a file that is not a picture as OutOfMemoryException.
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException or ArgumentException or OutOfMemoryException)
+        {
+            return new TextContentBlock { Text = $"The result does not contain the picture, because the server could not read the screenshot file: {ex.Message}" };
+        }
+    }
 
     internal static ImageContentBlock CreateImage(string path)
     {

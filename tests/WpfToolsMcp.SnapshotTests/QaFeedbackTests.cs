@@ -52,6 +52,13 @@ public sealed class QaFeedbackTests
     }
 
     [Test]
+    public void A_screenshot_without_a_readable_file_says_that_the_picture_is_missing()
+    {
+        var content = ScreenshotImageFilter.CreateContent(Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png"));
+        Assert.That(((ModelContextProtocol.Protocol.TextContentBlock)content).Text, Does.Contain("does not contain the picture"));
+    }
+
+    [Test]
     public void An_outline_has_one_line_per_element_and_reports_a_cut()
     {
         static TreeNode Node(string xpath, string? id, string? name, params TreeNode[] children) =>
