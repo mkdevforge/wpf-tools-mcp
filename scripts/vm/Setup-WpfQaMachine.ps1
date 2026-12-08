@@ -15,14 +15,19 @@ The script:
 2. Installs missing .NET 10 runtimes and the MCP server.
 3. With -AppSetup, runs your script on the machine, as the QA user with
    administrator rights, in Windows PowerShell 5.1. Use it to install what your
-   application needs. It can run more than once. Exit code 0 means success, and
-   3010 means that Windows must restart. Files in the shared folder are in
-   C:\WpfQa\shared on the machine.
+   application needs. Exit code 0 means success. With exit code 3010, Windows
+   restarts, and the script runs again. Setup saves the output in
+   app-setup.log. Files in the shared folder are in C:\WpfQa\shared on the
+   machine.
 4. Checks the machine with Test-WpfQaMachine.ps1.
 
 Run the script again to update the server or to change the setup. Take a
 snapshot of the VM afterwards. The script saves the credential of the QA user
 for the current Windows user (DPAPI). Use -AskPassword to enter it again.
+
+To run setup without a prompt, set the environment variables WPF_QA_USER and
+WPF_QA_PASSWORD, or use -CredentialFile with a file from
+"Get-Credential | Export-Clixml <file>".
 
 .EXAMPLE
 wpf-tools-mcp vm setup --computer-name 192.168.56.10 --name my-vm --app-setup .\qa-vm-setup.ps1
@@ -33,11 +38,13 @@ param(
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$')] [string] $Name,
     [string] $AppSetup,
     [pscredential] $Credential,
+    [string] $CredentialFile,
     [ValidateSet('core', 'diagnostics')] [string] $ToolProfile = 'core',
     [ValidateSet('Network', 'Loopback')] [string] $Listen = 'Network',
     [switch] $DisableAutomaticUpdates,
     [switch] $NoAutoLogon,
     [switch] $AskPassword,
+    [switch] $AcceptNewHostKey,
     [string] $ServerDirectory,
     [string] $ProbeDirectory
 )
@@ -51,22 +58,23 @@ if ($AppSetup) {
 }
 if (-not $Name) { $Name = ($ComputerName -replace '[^A-Za-z0-9_.-]', '-').Trim('-') }
 
-$credentialPath = Join-Path (Get-QaVmStateDirectory $Name) 'guest-credential.xml'
-if (-not $Credential -and -not $AskPassword -and (Test-Path -LiteralPath $credentialPath)) {
-    $Credential = Import-Clixml -LiteralPath $credentialPath
+$stateDir = Get-QaVmStateDirectory $Name
+if (-not $Credential) {
+    $Credential = Get-QaCredential $CredentialFile (Join-Path $stateDir 'guest-credential.xml') $AskPassword "The QA user of $ComputerName (an administrator). For a domain account, use DOMAIN\user."
 }
+if ($AcceptNewHostKey) { Remove-Item -LiteralPath (Join-Path $stateDir 'known_hosts') -ErrorAction SilentlyContinue }
 
 $register = @{
     ComputerName = $ComputerName
     Name = $Name
+    Credential = $Credential
     AutoLogon = -not $NoAutoLogon
     DisableAutomaticUpdates = $DisableAutomaticUpdates
     NoSummary = $true
 }
-if ($Credential) { $register.Credential = $Credential }
 $global:LASTEXITCODE = 0
 & (Join-Path $PSScriptRoot 'Register-WpfQaMachine.ps1') @register
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($LASTEXITCODE -ne 0) { throw 'The machine is not prepared yet. Follow the steps above.' }
 
 $info = Read-QaMachineInfo $Name
 $architecture = Invoke-GuestSsh $info $ComputerName '$env:PROCESSOR_ARCHITECTURE' | Select-Object -Last 1
@@ -74,7 +82,7 @@ if ($architecture.Trim() -ne 'AMD64') { throw "The machine must be x64. It is $a
 
 # Copies a script to a folder that only administrators can change, runs it, and
 # returns its exit code: 0, or 3010 if Windows must restart.
-function Invoke-GuestScript([string] $Path) {
+function Invoke-GuestScript([string] $Path, [string] $LogPath) {
     $directory = 'C:\Program Files\WpfToolsMcp\setup'
     $null = Invoke-GuestSsh $info $ComputerName "Remove-Item -LiteralPath '$directory' -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force -Path '$directory' | Out-Null; icacls.exe '$directory' /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null; if (`$LASTEXITCODE) { throw 'icacls failed on the setup folder.' }"
     Copy-ToGuest $info $ComputerName @($Path) $directory
@@ -82,7 +90,9 @@ function Invoke-GuestScript([string] $Path) {
     # The exit code goes to the output, because 3010 is not a failure.
     $file = Split-Path $Path -Leaf
     $output = Invoke-GuestSsh $info $ComputerName "& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$directory\$($file.Replace("'", "''"))' 2>&1 | ForEach-Object { `"`$_`" }; `$code = `$LASTEXITCODE; Remove-Item -LiteralPath '$directory' -Recurse -Force -ErrorAction SilentlyContinue; `"exit:`$code`"; exit 0"
-    $output | Where-Object { $_ -notmatch '^exit:-?\d+$' } | ForEach-Object { Write-Host "    $_" }
+    $text = @($output | Where-Object { $_ -notmatch '^exit:-?\d+$' })
+    $text | ForEach-Object { Write-Host "    $_" }
+    if ($LogPath) { Add-Content -LiteralPath $LogPath -Value $text -Encoding utf8NoBOM }
     $exitLine = $output | Where-Object { $_ -match '^exit:-?\d+$' } | Select-Object -Last 1
     if (-not $exitLine) { throw "$file did not report an exit code." }
     $code = [int]$exitLine.Substring(5)
@@ -106,14 +116,15 @@ if ($ServerDirectory) { $install.ServerDirectory = $ServerDirectory }
 & (Join-Path $PSScriptRoot 'Install-WpfQaServer.ps1') @install
 
 if ($AppSetup) {
-    Write-Step "Running $(Split-Path $AppSetup -Leaf) on the machine"
-    if ((Invoke-GuestScript $AppSetup) -eq 3010) {
+    $appSetupLog = Join-Path $stateDir 'app-setup.log'
+    Set-Content -LiteralPath $appSetupLog -Value @()
+    Invoke-QaAppSetup $AppSetup { Invoke-GuestScript $AppSetup $appSetupLog } {
         Restart-QaGuest $info ([TimeSpan]::FromMinutes(30)) { $ComputerName }
     }
 }
 
 Write-Step 'Checking the machine with a test application'
-$test = @{ VmName = $Name }
+$test = @{ VmName = $Name; TimeoutSeconds = 600 }
 if ($ProbeDirectory) { $test.ProbeDirectory = $ProbeDirectory }
 & (Join-Path $PSScriptRoot 'Test-WpfQaMachine.ps1') @test
 

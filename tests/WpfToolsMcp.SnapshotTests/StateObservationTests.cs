@@ -949,7 +949,7 @@ public sealed class StateObservationTests
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                if (File.Exists(_markerPath) && File.ReadAllLines(_markerPath).Contains(marker, StringComparer.Ordinal))
+                if (File.Exists(_markerPath) && MarkerFile.ReadLines(_markerPath).Contains(marker, StringComparer.Ordinal))
                 {
                     return;
                 }
@@ -977,7 +977,7 @@ public sealed class StateObservationTests
             {
                 if (File.Exists(_markerPath))
                 {
-                    foreach (var line in File.ReadAllLines(_markerPath))
+                    foreach (var line in MarkerFile.ReadLines(_markerPath))
                     {
                         if (line.StartsWith(markerPrefix, StringComparison.Ordinal) &&
                             long.TryParse(line.AsSpan(markerPrefix.Length), out var windowHandle) &&

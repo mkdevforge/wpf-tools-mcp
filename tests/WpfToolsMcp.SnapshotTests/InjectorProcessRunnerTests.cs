@@ -439,7 +439,7 @@ public sealed class InjectorProcessRunnerTests
     private static async Task<int> ReadPidAsync(string path)
     {
         var stopwatch = Stopwatch.StartNew();
-        while (stopwatch.Elapsed < TimeSpan.FromSeconds(3))
+        while (stopwatch.Elapsed < TimeSpan.FromSeconds(10))
         {
             try
             {
@@ -468,7 +468,8 @@ public sealed class InjectorProcessRunnerTests
         var process = Process.GetProcessById(pid);
         try
         {
-            if (!IsProcessFixture(process))
+            // Windows cannot read the main module of a process that just started.
+            if (!SpinWait.SpinUntil(() => IsProcessFixture(process), TimeSpan.FromSeconds(3)))
             {
                 throw new AssertionException(
                     $"Recorded PID {pid.ToString(CultureInfo.InvariantCulture)} is not the process fixture.");

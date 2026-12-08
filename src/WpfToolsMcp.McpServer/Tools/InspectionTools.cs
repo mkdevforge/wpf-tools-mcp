@@ -24,11 +24,12 @@ public static class InspectionTools
         [Description("Interactive filtering mode")] InteractiveMode interactiveMode = InteractiveMode.Heuristic,
         [Description("Response verbosity preset")] TreePreset preset = TreePreset.Minimal,
         [Description("Optional field allowlist overriding preset")] IReadOnlyList<string>? fields = null,
+        [Description(TreeOutline.ParameterDescription)] bool outline = false,
         CancellationToken cancellationToken = default) =>
-        McpToolErrors.RunAsync(() =>
+        McpToolErrors.RunAsync(async () =>
         {
             var (automation, effectiveWindowHandle) = sessions.GetController(sessionId, windowHandle);
-            return automation.RunExclusiveAsync(
+            var tree = await automation.RunExclusiveAsync(
                 () => automation.GetVisualTreeAsync(
                     backend,
                     effectiveWindowHandle,
@@ -42,7 +43,8 @@ public static class InspectionTools
                     preset,
                     fields,
                     cancellationToken),
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
+            return outline ? TreeOutline.ToOutline(tree) : tree;
         });
 
     [McpServerTool(Name = "get_element_properties", UseStructuredContent = true), Description("Return bounded UIA properties and supported patterns. Values cap strings at 2,000 characters, collections at 50 items, depth at 2, and share a 20,000-character budget; oversized XPaths are omitted.")]
@@ -104,14 +106,16 @@ public static class InspectionTools
         [Description("Maximum depth (1 = root only)")] int depth = 4,
         [Description("Maximum number of nodes returned")] int maxNodes = 200,
         [Description("Filter to visible elements only")] bool visibleOnly = true,
-        [Description("Include off-viewport elements even when visibleOnly=true")] bool includeOffViewport = true,
+        [Description("Include elements outside the window or a scroll area even when visibleOnly=true")] bool includeOffViewport = false,
+        [Description(TreeOutline.ParameterDescription)] bool outline = false,
         CancellationToken cancellationToken = default) =>
-        McpToolErrors.RunAsync(() =>
+        McpToolErrors.RunAsync(async () =>
         {
             var (automation, effectiveWindowHandle) = sessions.GetController(sessionId, windowHandle);
-            return automation.RunExclusiveAsync(
+            var tree = await automation.RunExclusiveAsync(
                 () => automation.GetUiaTreeAsync(effectiveWindowHandle, root, depth, maxNodes, visibleOnly, includeOffViewport, cancellationToken),
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
+            return outline ? TreeOutline.ToOutline(tree) : tree;
         });
 
     [McpServerTool(Name = "find_elements", UseStructuredContent = true), Description("Find deterministic, bounded matches without dumping the full tree.")]
@@ -127,7 +131,7 @@ public static class InspectionTools
         [Description("Filter to interactive elements only")] bool interactiveOnly = false,
         [Description("Interactive filtering mode")] InteractiveMode interactiveMode = InteractiveMode.Heuristic,
         [Description("Maximum number of matches returned")] int maxResults = 25,
-        [Description("Maximum number of nodes scanned")] int maxNodes = 5000,
+        [Description("Maximum number of nodes scanned. Default: no limit for WPF, 5000 for UI Automation")] int? maxNodes = null,
         [Description("Match verbosity preset")] FindReturnFields returnFields = FindReturnFields.Minimal,
         [Description("Include element IDs in results (recommended)")] bool includeElementIds = true,
         CancellationToken cancellationToken = default) =>

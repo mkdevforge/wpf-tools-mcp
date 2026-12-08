@@ -77,10 +77,15 @@ left or above the primary display can have negative values.
 ## Inspect without dumping everything
 
 Use `get_visual_tree` when hierarchy matters. Set a small depth and node budget,
-then inspect a subtree if the first response is too broad.
+then inspect a subtree if the first response is too broad. For a large tree, set
+`outline=true` to get text with one short line per element instead of JSON.
+
+XPaths from `get_uia_tree` start with `uia:`. Tools that accept a UIA element
+use them as they are. Tools that read WPF data reject them, because the two
+trees contain different elements.
 
 Use `find_elements` when you know some identity text or control type. Search is
-bounded and returns stable ordering, match counts, scan counts, truncation, and
+bounded by a result limit and 5 seconds, and returns stable ordering, match counts, scan counts, truncation, and
 optional element IDs. Pass `root` to keep the scan inside a known subtree. It is
 usually cheaper and easier to interpret than a deep tree dump.
 
@@ -109,7 +114,9 @@ element IDs to `get_computed_properties_batch`. The batch reports its applied
 element and property limits, scanned and returned counts, and truncation.
 For a nested view-model value, pass dotted `propertyPaths` to `get_data_context`
 instead of serializing the surrounding object graph. Both operations have hard
-request limits and reject malformed or unbounded input.
+request limits and reject malformed or unbounded input. Without paths, the result
+lists all public properties of the `DataContext`: simple values in full,
+collections with their item count, and other objects with their type.
 
 ## Use locators deliberately
 
@@ -171,9 +178,16 @@ Prefer semantic operations because they do not depend on pointer position:
 - `realize_item` asks a UIA item-container provider to create one virtualized
   item by provider index or exact name.
 
-`click_element` can use semantic invocation or a physical click according to
-the element and requested mode. `drag`, `mouse_click`, `type_text`, and
-`send_keys` may require foreground activation and physical desktop input.
+`click_element` uses a semantic action for a single click when the element has
+one, and the mouse for a double or right click. `effects` in the result shows
+which one it was. In the `diagnostics` profile, `mouse_click` always uses the
+mouse.
+
+Use `hover` for tooltips and hover states. It moves the mouse to an element or a
+point, does not click, and leaves the pointer there. Use `mouse_wheel` to zoom or
+scroll with the wheel. `drag` starts at an element or at `fromX` and `fromY`.
+These tools, `mouse_click`, `type_text`, and `send_keys` may require foreground
+activation and physical desktop input.
 
 Set `allowForegroundActivation` or `allowPhysicalInput` to `false` on the
 session when those effects are unacceptable. Individual action tools can accept
@@ -186,7 +200,8 @@ After an action, verify a concrete postcondition. Useful choices are:
   or a structured combination of conditions
 - `get_element_properties` or a focused WPF diagnostic
 - `take_screenshot` for rendered output
-- `find_elements` when an action creates or removes controls
+- `find_elements` when an action creates or removes controls. With
+  `interactiveOnly: true` and no query, it lists the elements that take input
 
 Do not treat a successful input call as proof that application state changed.
 
@@ -205,7 +220,13 @@ item appears.
 
 `take_screenshot` can capture a window or element. The full diagnostics schema
 adds capture mode, clipping, annotation, viewport evidence, and correlation
-controls. File output is preferred over Base64 for large evidence.
+controls. With `includeImage: true`, the result also contains the picture, at most
+1280 pixels wide or high. The file keeps the full size.
+
+Open menus, drop-down lists, and tooltips are separate windows. A screenshot of a
+foreground window includes them and can be larger than the window.
+`popupsCaptured: false` means that the picture does not show the open `popups`.
+`list_windows` marks them with `isPopup`.
 
 `take_screenshot_sequence` resolves the target once, pins the HWND and capture
 rectangle, then writes ordered PNG files and a manifest. Use it for an animation
@@ -236,12 +257,17 @@ and verification calls for side effects.
 The diagnostics profile offers two subscription sources:
 
 - `subscribe_property_changes` observes allowlisted WPF dependency properties
-  and dotted `DataContext` paths through target-side notifications.
-- `subscribe_binding_errors` polls a bounded WPF tree scope for binding errors.
+  and `DataContext` paths such as `Phase`, `Items.Count`, or `Items[0].Value`
+  through target-side notifications. A collection reports its count and its first
+  items.
+- `subscribe_binding_errors` polls a WPF tree scope for binding errors. The event
+  `binding_scan_incomplete` means that a scan did not read the whole scope.
 
 Use `poll_subscription` to consume ordered events. Queue and payload limits can
 drop, coalesce, or truncate evidence. The response reports loss for the current
 poll and for the subscription lifetime. A source failure emits a terminal event.
+Events stay available for 10 minutes after a subscription ends. Only the first
+event of a subscription has the XPath of the element.
 Call `unsubscribe` when finished.
 
 `trace_start` records MCP tool activity for a session. `trace_stop` writes the

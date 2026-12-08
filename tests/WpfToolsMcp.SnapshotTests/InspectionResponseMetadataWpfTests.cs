@@ -83,9 +83,27 @@ public sealed class InspectionResponseMetadataWpfTests
                     MaxErrors: 1,
                     MaxNodes: 1),
                 CancellationToken.None);
+            var depthBounded = WpfVisualTreeInspector.GetBindingErrors(
+                ownerId,
+                new GetBindingErrorsRequest(WindowHandle: GetWindowHandle(window), Depth: 2),
+                CancellationToken.None);
+            first.Visibility = Visibility.Collapsed;
+            var visible = WpfVisualTreeInspector.GetBindingErrors(
+                ownerId,
+                new GetBindingErrorsRequest(WindowHandle: GetWindowHandle(window)),
+                CancellationToken.None);
+            var withHidden = WpfVisualTreeInspector.GetBindingErrors(
+                ownerId,
+                new GetBindingErrorsRequest(WindowHandle: GetWindowHandle(window), VisibleOnly: false),
+                CancellationToken.None);
 
             Assert.Multiple(() =>
             {
+                Assert.That(depthBounded.DiscoveredErrors, Is.Zero);
+                Assert.That(depthBounded.ScanComplete, Is.False);
+                Assert.That(depthBounded.TruncatedReasons, Is.EqualTo(new[] { "maxDepth" }));
+                Assert.That(visible.DiscoveredErrors, Is.EqualTo(1));
+                Assert.That(withHidden.DiscoveredErrors, Is.EqualTo(2));
                 Assert.That(exact.WindowHandleUsed, Is.EqualTo(GetWindowHandle(window)));
                 Assert.That(exact.ReturnedErrors, Is.EqualTo(2));
                 Assert.That(exact.DiscoveredErrors, Is.EqualTo(2));
@@ -520,9 +538,9 @@ public sealed class InspectionResponseMetadataWpfTests
             ownerId,
             new GetBindingErrorsRequest(
                 WindowHandle: GetWindowHandle(window),
-                Depth: 10,
+                Depth: 50,
                 MaxErrors: maxErrors,
-                MaxNodes: 100),
+                MaxNodes: 1000),
             CancellationToken.None);
 
     private static GetComputedPropertiesResponse InspectComputed(

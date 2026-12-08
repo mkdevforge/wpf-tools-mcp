@@ -169,7 +169,6 @@ $localStaging = Join-Path ([IO.Path]::GetTempPath()) "wpf-qa-server-staging-$([g
 try {
     Write-Step "Copying the server to $address"
     New-Item -ItemType Directory -Force -Path $localStaging | Out-Null
-    Copy-Item -LiteralPath $ServerDirectory -Destination (Join-Path $localStaging 'app') -Recurse
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'guest\Install-Server.ps1') -Destination $localStaging
     Set-Content -LiteralPath (Join-Path $localStaging 'http-token.txt') -Value $token -Encoding ascii -NoNewline
     [ordered]@{
@@ -184,6 +183,11 @@ try {
 
     $null = Invoke-GuestSsh $info $address "Remove-Item -LiteralPath '$guestStaging' -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force -Path '$guestStaging' | Out-Null; icacls.exe '$guestStaging' /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null; if (`$LASTEXITCODE) { throw 'icacls failed on the staging folder.' }"
     Copy-ToGuest $info $address @(Get-ChildItem -LiteralPath $localStaging | ForEach-Object FullName) $guestStaging
+
+    # Send the server from its own folder. An antivirus program can quarantine
+    # the injector in a temporary copy on this computer.
+    $null = Invoke-GuestSsh $info $address "New-Item -ItemType Directory -Force -Path '$guestStaging\app' | Out-Null"
+    Copy-ToGuest $info $address @(Get-ChildItem -LiteralPath $ServerDirectory -Force | ForEach-Object FullName) "$guestStaging\app"
 }
 finally {
     Remove-Item -LiteralPath $localStaging -Recurse -Force -ErrorAction SilentlyContinue

@@ -221,6 +221,7 @@ public static class CoreInspectionTools
         [Description("Optional target elementId")] string? elementId = null,
         [Description("Optional output file path")] string? outputPath = null,
         [Description("Include the window's client, outer, DPI, monitor, and state conditions in the response")] bool includeViewport = false,
+        [Description("Also return the picture (at most 1280 pixels wide or high), so that you see it without the file")] bool includeImage = false,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
         {
@@ -280,11 +281,12 @@ public static class CoreInspectionTools
         [Description("Maximum depth")] int depth = 4,
         [Description("Maximum returned nodes")] int maxNodes = 500,
         [Description("Only include visible elements")] bool visibleOnly = true,
+        [Description(TreeOutline.ParameterDescription)] bool outline = false,
         CancellationToken cancellationToken = default) =>
-        McpToolErrors.RunAsync(() =>
+        McpToolErrors.RunAsync(async () =>
         {
             var (automation, effectiveWindowHandle) = sessions.GetController(sessionId, windowHandle);
-            return automation.RunExclusiveAsync(
+            var tree = await automation.RunExclusiveAsync(
                 () => automation.GetVisualTreeAsync(
                     InspectionBackend.Auto,
                     effectiveWindowHandle,
@@ -299,19 +301,21 @@ public static class CoreInspectionTools
                     fields: null,
                     cancellationToken,
                     autoInject: true),
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
+            return outline ? TreeOutline.ToOutline(tree) : tree;
         });
 
     [McpServerTool(Name = "find_elements", UseStructuredContent = true), Description("Find deterministic, bounded matches without dumping the full tree.")]
     public static Task<FindElementsResponse> FindElements(
         SessionManager sessions,
         [Description("Session ID")] string sessionId,
-        [Description("Search query")] CoreFindQuery query,
+        [Description("Search query. type also matches derived WPF types")] CoreFindQuery? query = null,
         [Description("Optional root locator for subtree")] CoreElementLocator? root = null,
         [Description("Optional native window handle")] long? windowHandle = null,
         [Description("Only include visible elements")] bool visibleOnly = true,
         [Description("Maximum returned matches")] int maxResults = 25,
         [Description("Match verbosity preset")] FindReturnFields returnFields = FindReturnFields.Minimal,
+        [Description("Only include elements that take input. Works without a query")] bool interactiveOnly = false,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
         {
@@ -321,13 +325,13 @@ public static class CoreInspectionTools
                     InspectionBackend.Auto,
                     effectiveWindowHandle,
                     root?.ToElementLocator(),
-                    query.ToFindElementsQuery(),
+                    (query ?? new CoreFindQuery()).ToFindElementsQuery(),
                     visibleOnly,
                     includeOffViewport: true,
-                    interactiveOnly: false,
+                    interactiveOnly: interactiveOnly,
                     InteractiveMode.Heuristic,
                     maxResults,
-                    maxNodes: 5000,
+                    maxNodes: null,
                     returnFields,
                     includeElementIds: true,
                     cancellationToken,
@@ -411,20 +415,22 @@ public static class CoreInspectionTools
         [Description("Optional root locator for subtree")] CoreElementLocator? root = null,
         [Description("Maximum depth (1 = root only)")] int depth = 4,
         [Description("Maximum number of nodes returned")] int maxNodes = 200,
+        [Description(TreeOutline.ParameterDescription)] bool outline = false,
         CancellationToken cancellationToken = default) =>
-        McpToolErrors.RunAsync(() =>
+        McpToolErrors.RunAsync(async () =>
         {
             var (automation, effectiveWindowHandle) = sessions.GetController(sessionId, windowHandle);
-            return automation.RunExclusiveAsync(
+            var tree = await automation.RunExclusiveAsync(
                 () => automation.GetUiaTreeAsync(
                     effectiveWindowHandle,
                     root?.ToElementLocator(),
                     depth,
                     maxNodes,
                     visibleOnly: true,
-                    includeOffViewport: true,
+                    includeOffViewport: false,
                     cancellationToken),
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
+            return outline ? TreeOutline.ToOutline(tree) : tree;
         });
 }
 
@@ -436,7 +442,7 @@ public static class CoreWpfDiagnosticsTools
         [Description("Session ID")] string sessionId,
         [Description("Optional native window handle")] long? windowHandle = null,
         [Description("Optional WPF XPath root")] string? rootXPath = null,
-        [Description("Maximum depth")] int depth = 6,
+        [Description("Maximum depth")] int depth = 200,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
         {
@@ -448,25 +454,25 @@ public static class CoreWpfDiagnosticsTools
                     depth,
                     visibleOnly: false,
                     maxErrors: 100,
-                    maxNodes: 2000,
+                    maxNodes: int.MaxValue,
                     maxValueLength: 500,
                     cancellationToken),
                 cancellationToken);
         });
 
-    [McpServerTool(Name = "get_binding_errors", UseStructuredContent = true), Description("List WPF binding errors in the visual tree.")]
+    [McpServerTool(Name = "get_binding_errors", UseStructuredContent = true), Description("List binding errors of visible WPF elements. Check scanComplete: false means that the scan did not cover the full scope.")]
     public static Task<GetBindingErrorsResponse> GetBindingErrors(
         SessionManager sessions,
         [Description("Session ID")] string sessionId,
         [Description("Optional native window handle")] long? windowHandle = null,
         [Description("Optional WPF XPath root")] string? rootXPath = null,
-        [Description("Maximum depth")] int depth = 6,
+        [Description("Maximum depth")] int depth = 200,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
         {
             var (automation, effectiveWindowHandle) = sessions.GetController(sessionId, windowHandle);
             return automation.RunExclusiveAsync(
-                () => automation.GetBindingErrorsAsync(effectiveWindowHandle, rootXPath, depth, maxErrors: 200, maxNodes: 2000, cancellationToken),
+                () => automation.GetBindingErrorsAsync(effectiveWindowHandle, rootXPath, depth, maxErrors: 200, maxNodes: int.MaxValue, cancellationToken),
                 cancellationToken);
         });
 
@@ -676,7 +682,7 @@ public static class CoreInteractionTools
             return automation.RunExclusiveAsync(() => automation.WaitForAsync(request, cancellationToken), cancellationToken);
         });
 
-    [McpServerTool(Name = "click_element", UseStructuredContent = true), Description("Click an element by locator or elementId.")]
+    [McpServerTool(Name = "click_element", UseStructuredContent = true), Description("Click an element by locator or elementId. A single click uses a semantic action when the element has one. A double or right click uses the mouse.")]
     public static Task<ClickElementResponse> ClickElement(
         SessionManager sessions,
         [Description("Session ID")] string sessionId,
@@ -891,6 +897,8 @@ public static class CoreInteractionTools
         [Description("Target elementId")] string? targetElementId = null,
         [Description("Target X screen coordinate")] int? toX = null,
         [Description("Target Y screen coordinate")] int? toY = null,
+        [Description("Source X screen coordinate, instead of an element")] int? fromX = null,
+        [Description("Source Y screen coordinate, instead of an element")] int? fromY = null,
         [Description("Interaction policy override")] InteractionPolicy? interactionPolicy = null,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
@@ -907,7 +915,9 @@ public static class CoreInteractionTools
                         ToY: toY,
                         ElementId: elementId,
                         TargetElementId: targetElementId,
-                        InteractionPolicy: sessions.ResolveInteractionPolicy(sessionId, interactionPolicy)),
+                        InteractionPolicy: sessions.ResolveInteractionPolicy(sessionId, interactionPolicy),
+                        FromX: fromX,
+                        FromY: fromY),
                     cancellationToken),
                 cancellationToken);
         });

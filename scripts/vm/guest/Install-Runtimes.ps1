@@ -5,6 +5,7 @@ Installs the .NET 10 runtimes that the WPF Tools MCP server needs, if they are m
 .DESCRIPTION
 Setup-WpfQaMachine.ps1 runs this script over SSH, in Windows PowerShell 5.1.
 It downloads the installers from Microsoft and checks their signatures.
+Setup-WpfQaHyperVVm.ps1 downloads them on the host instead.
 #>
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -23,7 +24,8 @@ foreach ($runtime in $runtimes) {
     # This script runs from a folder that only administrators can change, so no
     # other user can replace the installer.
     $installer = Join-Path $PSScriptRoot "$($runtime.Name).exe"
-    Invoke-WebRequest -Uri $runtime.Url -OutFile $installer -UseBasicParsing
+    # For a VM without internet, the host puts the installer here.
+    if (-not (Test-Path -LiteralPath $installer)) { Invoke-WebRequest -Uri $runtime.Url -OutFile $installer -UseBasicParsing }
     $signature = Get-AuthenticodeSignature -FilePath $installer
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
         throw "The installer from $($runtime.Url) has no valid Microsoft signature ($($signature.Status))."

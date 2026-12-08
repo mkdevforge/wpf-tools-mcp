@@ -35,10 +35,12 @@ public sealed class ToolProfileTests
         "get_uia_tree",
         "get_validation_errors",
         "get_visual_tree",
+        "hover",
         "invoke",
         "launch_app",
         "list_sessions",
         "list_windows",
+        "mouse_wheel",
         "realize_item",
         "resolve_element",
         "scroll_to_element",
@@ -388,15 +390,15 @@ public sealed class ToolProfileTests
         var tools = (await mcp.ListToolsAsync()).ToDictionary(t => t.Name, StringComparer.Ordinal);
 
         Assert.That(GetInputPropertyNames(tools["take_screenshot"]), Is.EqualTo(
-            new[] { "elementId", "includeViewport", "locator", "outputPath", "sessionId", "windowHandle" }));
+            new[] { "elementId", "includeImage", "includeViewport", "locator", "outputPath", "sessionId", "windowHandle" }));
         Assert.That(GetInputPropertyNames(tools["take_screenshot_sequence"]), Is.EqualTo(
             new[] { "elementId", "frameCount", "intervalMs", "locator", "outputDirectory", "sessionId", "windowHandle" }));
         Assert.That(GetInputPropertyNames(tools["get_visual_tree"]), Is.EqualTo(
-            new[] { "depth", "maxNodes", "root", "sessionId", "visibleOnly", "windowHandle" }));
+            new[] { "depth", "maxNodes", "outline", "root", "sessionId", "visibleOnly", "windowHandle" }));
         Assert.That(GetInputPropertyNames(tools["find_elements"]), Is.EqualTo(
-            new[] { "maxResults", "query", "returnFields", "root", "sessionId", "visibleOnly", "windowHandle" }));
+            new[] { "interactiveOnly", "maxResults", "query", "returnFields", "root", "sessionId", "visibleOnly", "windowHandle" }));
         Assert.That(GetInputPropertyNames(tools["get_uia_tree"]), Is.EqualTo(
-            new[] { "depth", "maxNodes", "root", "sessionId", "windowHandle" }));
+            new[] { "depth", "maxNodes", "outline", "root", "sessionId", "windowHandle" }));
         Assert.That(GetInputPropertyNames(tools["get_element_properties"]), Is.EqualTo(
             new[] { "elementId", "locator", "sessionId", "windowHandle" }));
         Assert.That(GetInputPropertyNames(tools["get_uia_locators"]), Is.EqualTo(
@@ -433,7 +435,7 @@ public sealed class ToolProfileTests
         Assert.That(GetInputPropertyNames(tools["send_keys"]), Is.EqualTo(
             new[] { "elementId", "interactionPolicy", "locator", "sequence", "sessionId" }));
         Assert.That(GetInputPropertyNames(tools["drag"]), Is.EqualTo(
-            new[] { "elementId", "interactionPolicy", "locator", "sessionId", "targetElementId", "targetLocator", "toX", "toY" }));
+            new[] { "elementId", "fromX", "fromY", "interactionPolicy", "locator", "sessionId", "targetElementId", "targetLocator", "toX", "toY" }));
         Assert.That(
             GetOutputPropertyNames(tools["resolve_element"]),
             Is.EqualTo(new[] { "backendUsed", "element", "fallback", "windowHandleUsed" }));
@@ -518,7 +520,7 @@ public sealed class ToolProfileTests
         Assert.Multiple(() =>
         {
             Assert.That(coreInputs, Is.EqualTo(
-                new[] { "elementId", "includeViewport", "locator", "outputPath", "sessionId", "windowHandle" }));
+                new[] { "elementId", "includeImage", "includeViewport", "locator", "outputPath", "sessionId", "windowHandle" }));
             Assert.That(coreInputs, Does.Not.Contain("correlation"));
             Assert.That(diagnosticInputs, Does.Contain("correlation"));
             Assert.That(
@@ -948,7 +950,9 @@ public sealed class ToolProfileTests
             "set_value",
             "select_item",
             "scroll_to_element",
-            "drag"
+            "drag",
+            "hover",
+            "mouse_wheel"
         };
 
         foreach (var toolName in policyAwareTools)
@@ -987,7 +991,9 @@ public sealed class ToolProfileTests
             "set_value",
             "select_item",
             "scroll_to_element",
-            "drag"
+            "drag",
+            "hover",
+            "mouse_wheel"
         };
 
         foreach (var toolName in policyAwareTools)

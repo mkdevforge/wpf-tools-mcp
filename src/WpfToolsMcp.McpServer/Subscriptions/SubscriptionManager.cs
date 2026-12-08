@@ -8,7 +8,7 @@ namespace WpfToolsMcp.McpServer.Subscriptions;
 
 public sealed class SubscriptionManager : IDisposable
 {
-    private static readonly TimeSpan CompletedSubscriptionRetention = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan CompletedSubscriptionRetention = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan ResourceReleaseRetryDelay = TimeSpan.FromSeconds(5);
     private const int MaxPropertySubscriptionsPerSession = 8;
     private const int MaxPropertySubscriptionsTotal = 64;
@@ -614,8 +614,9 @@ public sealed class SubscriptionManager : IDisposable
                     Sequence: sequence,
                     WindowHandle: _windowHandle,
                     ElementId: _elementId,
-                    XPath: _xpath,
-                    XPathOmitted: _xpathOmitted)
+                    // All events of a stream are about the same element, and its XPath can be long.
+                    XPath: sequence == 1 ? _xpath : null,
+                    XPathOmitted: sequence == 1 ? _xpathOmitted : null)
             };
 
         private static int GetSerializedChars(SubscriptionEvent subscriptionEvent) =>
@@ -782,12 +783,22 @@ public sealed class SubscriptionManager : IDisposable
         ArgumentNullException.ThrowIfNull(scan);
         ArgumentNullException.ThrowIfNull(classifyFailure);
         var lastKeys = new HashSet<string>(StringComparer.Ordinal);
+        var wasIncomplete = false;
 
         try
         {
             while (!state.Token.IsCancellationRequested)
             {
                 var response = await scan(state.Token).ConfigureAwait(false);
+                if (!response.ScanComplete && !wasIncomplete)
+                {
+                    state.Enqueue(
+                        SubscriptionEventKinds.BindingScanIncomplete,
+                        JsonSerializer.SerializeToNode(new { scannedNodes = response.ScannedNodes, reasons = response.TruncatedReasons })!,
+                        state.UtcNow);
+                }
+
+                wasIncomplete = !response.ScanComplete;
                 PublishBindingErrors(state, response, lastKeys, state.Token);
                 await Task.Delay(pollDelay, state.Token).ConfigureAwait(false);
             }
@@ -1017,6 +1028,12 @@ public sealed class SubscriptionManager : IDisposable
 
         if (state.Complete(reason, cause))
         {
+            // The events stay available, but they must not block new subscriptions.
+            if (state.ResourceReleased)
+            {
+                state.ReleaseCapacity();
+            }
+
             RetainCompletedSubscription(state);
         }
     }

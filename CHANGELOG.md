@@ -7,6 +7,64 @@ affect packaging, CI, licensing, or compatibility.
 
 ## [Unreleased]
 
+## [0.1.0-preview.30] - 2026-12-09
+
+- Added `wpf-tools-mcp vm setup --hyper-v-vm <name>` for a Hyper-V VM on the same
+  computer. The VM needs no IP address, internet connection, SSH, or shared
+  folder. Setup needs administrator rights. MCP clients do not.
+- Added `wpf-tools-mcp vm connect`, the stdio command for MCP clients of such a
+  VM. `launch_app` accepts the path of a build on the host and copies its folder
+  to the VM. Screenshots and other files come back to the host.
+- Added `wpf-tools-mcp vm reset`, which restores the checkpoint of a Hyper-V VM.
+- One MCP client at a time can use a VM or another HTTP server. Other clients get
+  the error `vm_busy`, which names the client. `vm_lease` releases the VM or takes
+  it over.
+- Added `wpf-tools-mcp vm remove` to undo the setup, and `vm call` to call one
+  tool from a script.
+- `vm setup` can run without a prompt, with `WPF_QA_USER` and `WPF_QA_PASSWORD` or
+  `--credential-file`. `Prepare-QaMachine.ps1` is plain text, and it no longer
+  waits for a password that nobody can type.
+- The `--app-setup` script runs again after a restart (exit code 3010) until it
+  returns 0. Setup saves its output in `app-setup.log`.
+- `vm check` fails in less than 30 seconds, instead of 3 minutes, when the server
+  does not answer or the desktop is locked. `vm` commands print plain error messages.
+- A QA machine deletes screenshots, sequences, and traces after 14 days. The new
+  server option `--artifact-days` controls this.
+- Fixed `get_binding_errors` and `get_validation_errors`: they reported a
+  complete scan when the depth limit cut it. They now set `scanComplete` to
+  `false` and report `maxDepth`. The default depth is now 200 levels, and there is
+  no default element limit.
+- `get_binding_errors` in the `diagnostics` profile can include hidden elements
+  with `visibleOnly: false`.
+- Added `hover` and `mouse_wheel`. `drag` accepts a start point and reports where
+  the mouse button went down and up.
+- Screenshots of a foreground window, `list_windows`, `send_keys`, and `type_text`
+  now include open menus, drop-down lists, and tooltips.
+- `select_item` closes the drop-down list that it opened.
+- `take_screenshot` can return the picture with `includeImage: true`.
+- `find_elements` matches types that derive from the requested type, and lists
+  all interactive elements with `interactiveOnly: true`.
+- Locators find elements in windows of any size. The search stopped with an error
+  after 2,000 to 20,000 elements before. It now has a time limit of 5 seconds
+  instead. `find_elements` has no default element limit for WPF.
+- `get_visual_tree` and `get_uia_tree` can return the tree as short text with
+  `outline: true`.
+- XPaths from `get_uia_tree` start with `uia:`, so that tools do not look for them
+  in the WPF tree. By default, `get_uia_tree` no longer lists elements that are
+  outside the window or a scroll area.
+- The error for an ambiguous XPath lists the XPaths to choose from.
+- The summary of `get_data_context` lists all public properties, not only simple
+  values.
+- Subscriptions keep their events for 10 minutes after they end, and repeat less
+  data in each event. They report the items of a collection.
+  `subscribe_binding_errors` reports incomplete scans and has no default element
+  limit.
+- `take_screenshot` and `set_window_state` warn when a part of the window is
+  outside the screen.
+- Argument errors name the cause. Errors no longer contain stack traces.
+- `vm setup` no longer makes a temporary copy of the server on the host. Antivirus
+  programs quarantined the injector in that copy.
+
 ## [0.1.0-preview.29] - 2026-12-08
 
 - Added `wpf-tools-mcp vm setup`, `vm check`, and `vm restart` to run the server
@@ -287,7 +345,8 @@ affect packaging, CI, licensing, or compatibility.
 - Restored snapshot tests in CI and fixed package publication to select each
   `.nupkg` file explicitly.
 
-[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.29...HEAD
+[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.30...HEAD
+[0.1.0-preview.30]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.29...v0.1.0-preview.30
 [0.1.0-preview.29]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.28...v0.1.0-preview.29
 [0.1.0-preview.28]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.27...v0.1.0-preview.28
 [0.1.0-preview.27]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.26...v0.1.0-preview.27

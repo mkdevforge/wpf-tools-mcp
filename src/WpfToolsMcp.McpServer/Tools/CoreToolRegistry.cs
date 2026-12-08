@@ -9,6 +9,7 @@ internal static class CoreToolRegistry
         typeof(CoreInteractionTools),
         typeof(CoreWpfDiagnosticsTools),
         typeof(DiagnosticTools),
-        typeof(EnvironmentTools)
+        typeof(EnvironmentTools),
+        typeof(PointerTools)
     ];
 }

@@ -348,7 +348,7 @@ public sealed class ElementHandleSnapshots
                     WindowHandleUsed = 0,
                     Element = ScrubElementRefForSnapshot(thumb.Element)
                 },
-                Drag = drag,
+                Drag = new { drag.Dragged, drag.MethodUsed, drag.Effects },
                 Value = rangeValue
             });
         }

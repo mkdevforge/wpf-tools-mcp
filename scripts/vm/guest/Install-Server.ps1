@@ -14,6 +14,8 @@ config.json holds:
   connect through an SSH tunnel),
 - serverSharedPath and clientSharedPath: the shared folder as this machine and
   as the MCP client see it,
+- transport: "hyperv" for a Hyper-V socket instead of HTTP over the network.
+  This needs no listenAddress, firewall rule, or share,
 - smbShareName: if set, this script shares serverSharedPath under this name.
 
 Tools that send input or capture the screen need the interactive desktop.
@@ -71,7 +73,7 @@ function Stop-Server {
     # local MCP client, keep running.
     $running = @(Get-Process -Name 'WpfToolsMcp.McpServer' -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path.StartsWith("$app\", [StringComparison]::OrdinalIgnoreCase) })
-    $running | Stop-Process -Force
+    $running | Stop-Process -Force -ErrorAction SilentlyContinue
     $running | ForEach-Object { $_.WaitForExit(10000) | Out-Null }
 }
 
@@ -95,12 +97,14 @@ Move-Item -LiteralPath (Join-Path $staging 'http-token.txt') -Destination $token
 if ($LASTEXITCODE -ne 0) { throw "icacls failed with exit code $LASTEXITCODE." }
 
 # The launcher keeps the previous log and appends server output to the current one.
+$hyperV = $config.transport -eq 'hyperv'
 $arguments = @(
-    '--transport http',
-    "--http-url http://$($config.listenAddress):$($config.port)/mcp",
+    if ($hyperV) { "--transport hyperv --hyperv-port $($config.port)" }
+    else { "--transport http --http-url http://$($config.listenAddress):$($config.port)/mcp" }
     "--http-token-file `"$tokenPath`"",
     "--tool-profile $($config.toolProfile)",
     "--artifact-dir `"$share\artifacts`"",
+    '--artifact-days 14',
     "--path-map `"$share=$($config.clientSharedPath)`""
 ) -join ' '
 # The launcher restarts the server whenever it exits. The scheduled task cannot
@@ -112,8 +116,8 @@ $launcherText = @(
     ':run',
     "if exist `"$log`" move /y `"$log`" `"$(Join-Path $logs 'server.previous.log')`" >nul",
     "`"$exe`" $arguments >> `"$log`" 2>&1",
-    "echo The server exited with code %ERRORLEVEL%. Restarting in 10 seconds. >> `"$log`"",
-    'timeout /t 10 /nobreak >nul',
+    "echo The server exited with code %ERRORLEVEL%. Restarting in 2 seconds. >> `"$log`"",
+    'timeout /t 2 /nobreak >nul',
     'goto run',
     ''
 ) -join "`r`n"
@@ -137,18 +141,20 @@ if ($sshClient) { $allowedRemote += $sshClient }
 # the firewall prompt on the QA desktop.
 $ruleName = 'WpfToolsMcp-Server-In-TCP'
 Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-if ($config.listenAddress -ne '127.0.0.1') {
+if (-not $hyperV -and $config.listenAddress -ne '127.0.0.1') {
     New-NetFirewallRule -Name $ruleName -DisplayName 'WPF Tools MCP server (HTTP)' -Direction Inbound -Action Allow `
         -Protocol TCP -LocalPort $config.port -Program $exe -Profile Any -RemoteAddress $allowedRemote | Out-Null
 }
 Set-NetFirewallProfile -All -NotifyOnListen False
 
-# Share the folder with the MCP client over SMB.
-if ($config.smbShareName) {
+if ($config.smbShareName -or $hyperV) {
     New-Item -ItemType Directory -Force -Path (Join-Path $share 'artifacts'), (Join-Path $share 'apps') | Out-Null
     & icacls.exe $share /grant "$($config.userAccount):(OI)(CI)M" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "icacls failed with exit code $LASTEXITCODE." }
+}
 
+# Share the folder with the MCP client over SMB.
+if ($config.smbShareName) {
     $existing = Get-SmbShare -Name $config.smbShareName -ErrorAction SilentlyContinue
     if ($existing -and $existing.Path -ne $share) {
         Remove-SmbShare -Name $config.smbShareName -Force
@@ -174,6 +180,8 @@ $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) 
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 Register-ScheduledTask -TaskPath $taskPath -TaskName $taskName -Action $action -Trigger $trigger `
     -Principal $principal -Settings $settings -Force | Out-Null
+# The loop below reads the log of the new server, so move the old log away now.
+if (Test-Path -LiteralPath $log) { Move-Item -LiteralPath $log -Destination (Join-Path $logs 'server.previous.log') -Force }
 Start-ScheduledTask -TaskPath $taskPath -TaskName $taskName
 
 # Wait until the server listens. Right after a snapshot revert, VMware loads
@@ -183,10 +191,16 @@ $started = [Diagnostics.Stopwatch]::StartNew()
 $listener = $null
 while (-not $listener -and $started.Elapsed.TotalSeconds -lt 300) {
     Start-Sleep -Milliseconds 500
-    $listener = Get-NetTCPConnection -State Listen -LocalPort $config.port -ErrorAction SilentlyContinue | Select-Object -First 1
+    # Windows does not list Hyper-V sockets, so read the log of the new server.
+    $listener = if ($hyperV) {
+        # A server that restarts moves the log away at any time.
+        try { (Test-Path -LiteralPath $log) -and (Select-String -LiteralPath $log -SimpleMatch 'Application started.' -Quiet) } catch { $false }
+    }
+    else { Get-NetTCPConnection -State Listen -LocalPort $config.port -ErrorAction SilentlyContinue | Select-Object -First 1 }
 }
 
-$process = if ($listener) { Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue }
+$process = if ($hyperV) { Get-Process -Name 'WpfToolsMcp.McpServer' -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Select-Object -First 1 }
+    elseif ($listener) { Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue }
 Remove-Item -LiteralPath $staging -Recurse -Force
 
 [ordered]@{

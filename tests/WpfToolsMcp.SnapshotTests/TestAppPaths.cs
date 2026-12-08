@@ -42,6 +42,9 @@ internal static class TestAppPaths
     public static string FindMinimalTestAppExecutable() =>
         FindExecutable("WpfToolsMcp.TestApp.Minimal", "WpfToolsMcp.TestApp.Minimal", "net10.0-windows");
 
+    public static string FindPopupProbeTestAppExecutable() =>
+        FindExecutable("WpfToolsMcp.TestApp.PopupProbe", "WpfToolsMcp.TestApp.PopupProbe");
+
     public static string FindFocusProbeTestAppExecutable() =>
         FindExecutable("WpfToolsMcp.TestApp.FocusProbe", "WpfToolsMcp.TestApp.FocusProbe");
 

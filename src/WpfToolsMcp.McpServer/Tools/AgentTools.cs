@@ -80,21 +80,22 @@ public static class AgentTools
                 cancellationToken);
         });
 
-    [McpServerTool(Name = "get_binding_errors", UseStructuredContent = true), Description("List binding errors in the WPF visual tree via the injected agent.")]
+    [McpServerTool(Name = "get_binding_errors", UseStructuredContent = true), Description("List binding errors in the WPF visual tree via the injected agent. Check scanComplete: false means that the scan did not cover the full scope.")]
     public static Task<GetBindingErrorsResponse> GetBindingErrors(
         SessionManager sessions,
         [Description("Session ID")] string sessionId,
         [Description("Native window handle")] long? windowHandle = null,
         [Description("Optional WPF XPath root for subtree")] string? rootXPath = null,
-        [Description("Maximum depth (1 = root only)")] int depth = 6,
+        [Description("Maximum depth (1 = root only)")] int depth = 200,
         [Description("Maximum errors returned")] int maxErrors = 200,
-        [Description("Maximum nodes scanned")] int maxNodes = 2000,
+        [Description("Maximum nodes scanned")] int maxNodes = int.MaxValue,
+        [Description("Only inspect visible elements")] bool visibleOnly = true,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
         {
             var (automation, effectiveWindowHandle) = sessions.GetController(sessionId, windowHandle);
             return automation.RunExclusiveAsync(
-                () => automation.GetBindingErrorsAsync(effectiveWindowHandle, rootXPath, depth, maxErrors, maxNodes, cancellationToken),
+                () => automation.GetBindingErrorsAsync(effectiveWindowHandle, rootXPath, depth, maxErrors, maxNodes, cancellationToken, visibleOnly),
                 cancellationToken);
         });
 
@@ -104,10 +105,10 @@ public static class AgentTools
         [Description("Session ID")] string sessionId,
         [Description("Native window handle")] long? windowHandle = null,
         [Description("Optional WPF XPath root for subtree")] string? rootXPath = null,
-        [Description("Maximum depth (1 = root only)")] int depth = 6,
+        [Description("Maximum depth (1 = root only)")] int depth = 200,
         [Description("Only inspect visible elements")] bool visibleOnly = false,
         [Description("Maximum validation errors returned")] int maxErrors = 100,
-        [Description("Maximum nodes scanned")] int maxNodes = 2000,
+        [Description("Maximum nodes scanned")] int maxNodes = int.MaxValue,
         [Description("Maximum characters returned for best-effort validation error content")] int maxValueLength = 500,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>

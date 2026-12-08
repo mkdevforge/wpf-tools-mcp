@@ -1,7 +1,7 @@
 # 0003: Remote QA runs the server inside a virtual machine
 
 - Status: Accepted (implemented)
-- Date: 2026-11-07, revised 2026-11-11
+- Date: 2026-11-07, revised 2026-11-11 and 2026-12-08
 
 ## Context
 
@@ -63,13 +63,28 @@ that the host reaches over the network.
    uses HTTP. For a remote machine, the server can listen on loopback only, and
    the client connects through an SSH tunnel.
 
+6. Hyper-V sockets for a local Hyper-V VM. The first users had VMs without an IP
+   address or internet. `vm setup --hyper-v-vm` uses PowerShell Direct, and the
+   server listens on a Hyper-V socket instead of a TCP port. On the host, a stdio
+   bridge connects the MCP client. It copies the folder of the application to the
+   VM for `launch_app` and brings files that tools write back to the host, so the
+   client uses its own paths. Windows lets a host user without administrator
+   rights connect only if the host registry has the service ID, so setup registers
+   it. Every host user can then connect, so the access token stays required.
+
 Two parts of the first plan were dropped:
 
 - Screenshots as MCP image content. The file-and-path design already works when
   the client can read the files, and the shared folder gives it that. Image
   content would make every response large and would depend on client support.
+  Revised: some agents cannot open the files, so `take_screenshot` returns a
+  scaled picture if the client asks for it with `includeImage`.
 - A single-client lease. Several clients can share the server, like several
   stdio servers on one desktop. Sessions survive when a client reconnects.
+  Revised: two agents on one desktop took the focus from each other and reported
+  the result as application bugs. The server now lets one client at a time use
+  the desktop. The lease ends when the client releases it, disconnects, or is idle
+  for 5 minutes. Tools that do not touch the desktop stay open to all clients.
 
 ## Consequences
 
@@ -81,7 +96,8 @@ Two parts of the first plan were dropped:
 - A minimized Remote Desktop client can stop rendering while the session still
   reports as active and unlocked. The check cannot see this; the VM guidance
   uses the hypervisor console instead.
-- A VM without GPU acceleration renders WPF in software (render tier 0). Visual
+- A VMware VM without GPU acceleration renders WPF in software (render tier 0). A
+  Hyper-V VM without a GPU reported render tier 2. Visual
   results can differ slightly from a developer machine; the environment report
   makes the render tier visible. VMware's 3D adapter gives render tier 2.
 - The tool needs the ASP.NET Core Runtime in addition to the Desktop Runtime,

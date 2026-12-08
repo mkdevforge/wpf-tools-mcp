@@ -157,6 +157,17 @@ public sealed partial class AutomationController
         return failure;
     }
 
+    /// <summary>
+    /// Starts the XPaths of get_uia_tree. The WPF tree has other elements, so such an XPath would select a
+    /// wrong element or none there.
+    /// </summary>
+    internal const string UiaXPathPrefix = "uia:";
+
+    private static AutoBackendRoute GetAutoBackendRoute(Window window, ElementLocator? locator) =>
+        locator?.XPath?.TrimStart().StartsWith(UiaXPathPrefix, StringComparison.OrdinalIgnoreCase) is true
+            ? AutoBackendRoute.Uia
+            : GetAutoBackendRoute(window);
+
     private static AutoBackendRoute GetAutoBackendRoute(Window window)
     {
         ArgumentNullException.ThrowIfNull(window);

@@ -67,14 +67,16 @@ You can also set `WPF_TOOLS_MCP_TOOL_PROFILE=diagnostics`. The aliases
 ## Optional: test on a VM
 
 Physical mouse and keyboard tests take over the desktop they run on. To move
-them to a Windows VM or spare Windows machine instead, run:
+them to a Hyper-V VM on the same computer, run this once in PowerShell as
+administrator. The VM needs no network:
 
 ```powershell
-wpf-tools-mcp vm setup --computer-name <address> --name my-vm
+wpf-tools-mcp vm setup --hyper-v-vm "<VM name>" --name my-vm
 ```
 
-The `vm` commands require PowerShell 7.3 or later and the OpenSSH client. See
-the [VM guide](docs/vm-setup-guide.md) for full requirements and a prompt that
+For any other VM or Windows machine, use `--computer-name <address>` instead of
+`--hyper-v-vm`. This needs the OpenSSH client. Both need PowerShell 7.3 or later.
+See the [VM guide](docs/vm-setup-guide.md) for full requirements and a prompt that
 lets your coding agent prepare the VM for your app, or
 [remote server](docs/remote-server.md) for the HTTP transport options.
 

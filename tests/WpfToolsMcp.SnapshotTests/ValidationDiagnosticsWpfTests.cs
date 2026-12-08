@@ -53,7 +53,7 @@ public sealed class ValidationDiagnosticsWpfTests
                 Assert.That(response.DiscoveredErrors, Is.EqualTo(1));
                 Assert.That(response.ScanComplete, Is.True);
                 Assert.That(response.Truncated, Is.False);
-                Assert.That(response.DepthUsed, Is.EqualTo(10));
+                Assert.That(response.DepthUsed, Is.EqualTo(50));
                 Assert.That(error.Element.ElementId, Is.Null);
                 Assert.That(error.Element.ElementIdWpf, Is.Null);
                 Assert.That(error.ErrorIndex, Is.Zero);
@@ -291,7 +291,11 @@ public sealed class ValidationDiagnosticsWpfTests
 
             var bounded = WpfVisualTreeInspector.GetValidationErrors(
                 ownerId,
-                CreateRequest(window, depth: 1000, maxValueLength: 1),
+                CreateRequest(window, depth: 5000, maxValueLength: 1),
+                CancellationToken.None);
+            var depthLimited = WpfVisualTreeInspector.GetValidationErrors(
+                ownerId,
+                CreateRequest(window, depth: 2),
                 CancellationToken.None);
             var nodeLimited = WpfVisualTreeInspector.GetValidationErrors(
                 ownerId,
@@ -301,9 +305,11 @@ public sealed class ValidationDiagnosticsWpfTests
 
             Assert.Multiple(() =>
             {
-                Assert.That(bounded.DepthUsed, Is.EqualTo(100));
-                Assert.That(bounded.ScanComplete, Is.False);
-                Assert.That(bounded.TruncatedReasons, Does.Contain("maxDepth"));
+                Assert.That(bounded.DepthUsed, Is.EqualTo(1000));
+                Assert.That(bounded.ScanComplete, Is.True);
+                Assert.That(depthLimited.DiscoveredErrors, Is.Zero);
+                Assert.That(depthLimited.ScanComplete, Is.False);
+                Assert.That(depthLimited.TruncatedReasons, Is.EqualTo(new[] { "maxDepth" }));
                 Assert.That(error.Binding.Path, Has.Length.EqualTo(1));
                 Assert.That(error.Binding.Truncated, Is.True);
                 Assert.That(error.Content.Value, Has.Length.EqualTo(1));
@@ -391,7 +397,7 @@ public sealed class ValidationDiagnosticsWpfTests
     private static GetValidationErrorsRequest CreateRequest(
         Window window,
         string? rootXPath = null,
-        int depth = 10,
+        int depth = 50,
         bool visibleOnly = false,
         int maxErrors = 100,
         int maxNodes = 2000,

@@ -102,6 +102,48 @@ public sealed class ServerOptionsTests
         Assert.Throws<ArgumentException>(() => Parse(["--http-url", "http://127.0.0.1:5765/mcp"]));
 
     [Test]
+    public void Hyper_v_sockets_require_a_token()
+    {
+        const string vmId = "5bc95c67-6bf8-4882-868f-d2b627465efd";
+        Assert.Throws<ArgumentException>(() => Parse(["--transport", "hyperv", "--path-map", @"C:\a=D:\b"]));
+        Assert.Throws<ArgumentException>(() => Parse(["--connect-hyperv-vm", vmId, "--shared-folder", @"D:\b"]));
+
+        var environment = new Dictionary<string, string> { ["WPF_TOOLS_MCP_HTTP_TOKEN"] = Token };
+        var server = Parse(["--transport", "hyperv", "--hyperv-port", "6000", "--path-map", @"C:\a=D:\b"], environment);
+        var client = Parse(["--connect-hyperv-vm", vmId, "--shared-folder", @"D:\b"], environment);
+        Assert.Multiple(() =>
+        {
+            Assert.That(server.Transport, Is.EqualTo(ServerTransport.HyperV));
+            Assert.That(server.HyperVPort, Is.EqualTo(6000));
+            Assert.That(client.HyperVVmId, Is.EqualTo(Guid.Parse(vmId)));
+            Assert.That(client.HyperVPort, Is.EqualTo(ServerOptions.DefaultHyperVPort));
+            Assert.That(client.SharedFolder, Is.EqualTo(@"D:\b"));
+            Assert.That(client.HttpToken, Is.EqualTo(Token));
+        });
+    }
+
+    [TestCase("--connect-hyperv-vm", "my-vm")]
+    [TestCase("--hyperv-port", "0")]
+    [TestCase("--hyperv-port", "65536")]
+    [TestCase("--shared-folder", @"D:\b")]
+    [TestCase("--path-map", @"C:\c=D:\d")]
+    public void Rejects_invalid_hyper_v_settings(string name, string value) =>
+        Assert.Throws<ArgumentException>(() =>
+            Parse(["--transport", "hyperv", "--path-map", @"C:\a=D:\b", name, value], new() { ["WPF_TOOLS_MCP_HTTP_TOKEN"] = Token }));
+
+    [Test]
+    public void Hyper_v_addresses_survive_the_socket_format()
+    {
+        var address = HyperVEndPoint.ToVm(Guid.NewGuid(), 5765);
+        var copy = (HyperVEndPoint)address.Create(address.Serialize());
+        Assert.Multiple(() =>
+        {
+            Assert.That(copy.VmId, Is.EqualTo(address.VmId));
+            Assert.That(copy.ServiceId, Is.EqualTo(Guid.Parse("00001685-facb-11e6-bd58-64006a7986d3")));
+        });
+    }
+
+    [Test]
     public void Rejects_unknown_transports() =>
         Assert.Throws<ArgumentException>(() => Parse(["--transport", "pipe"]));
 
@@ -116,6 +158,15 @@ public sealed class ServerOptionsTests
             Assert.That(fromArguments.PathMappings, Is.EqualTo(expected));
             Assert.That(fromEnvironment.PathMappings, Is.EqualTo(expected));
         });
+    }
+
+    [Test]
+    public void Artifact_days_need_a_folder_and_a_server_for_other_machines()
+    {
+        var environment = new Dictionary<string, string> { ["WPF_TOOLS_MCP_ARTIFACT_DIR"] = @"C:\artifacts" };
+        Assert.Throws<ArgumentException>(() => Parse(["--transport", "http", "--artifact-days", "14"]));
+        Assert.Throws<ArgumentException>(() => Parse(["--artifact-days", "14"], environment));
+        Assert.That(Parse(["--transport", "http", "--artifact-days", "14"], environment).ArtifactDays, Is.EqualTo(14));
     }
 
     [Test]

@@ -49,7 +49,7 @@ public sealed partial class AutomationController
                     ? FindWindowByHandle(application, automation, requestedHandle)
                     : FindMainWindow(application, automation);
 
-                autoRoute = GetAutoBackendRoute(window);
+                autoRoute = GetAutoBackendRoute(window, locator);
                 var wpfBackendAvailable = false;
                 var attemptSequence = GetAutoAgentAttemptSequence();
                 if (autoRoute != AutoBackendRoute.Uia)
@@ -509,7 +509,7 @@ public sealed partial class AutomationController
         InteractiveMode interactiveMode,
         CancellationToken cancellationToken)
     {
-        if (GetAutoBackendRoute(window) == AutoBackendRoute.Uia)
+        if (GetAutoBackendRoute(window, locator) == AutoBackendRoute.Uia)
         {
             return null;
         }

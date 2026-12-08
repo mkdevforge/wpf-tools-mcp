@@ -813,10 +813,11 @@ public sealed partial class AutomationController
     public async Task<GetBindingErrorsResponse> GetBindingErrorsAsync(
         long? windowHandle = null,
         string? rootXPath = null,
-        int depth = 6,
+        int depth = 200,
         int maxErrors = 200,
-        int maxNodes = 2000,
-        CancellationToken cancellationToken = default)
+        int maxNodes = int.MaxValue,
+        CancellationToken cancellationToken = default,
+        bool visibleOnly = true)
     {
         var trace = BeginTraceSpan("get_binding_errors");
         try
@@ -828,7 +829,8 @@ public sealed partial class AutomationController
                 RootXPath: rootXPath,
                 Depth: depth,
                 MaxErrors: maxErrors,
-                MaxNodes: maxNodes);
+                MaxNodes: maxNodes,
+                VisibleOnly: visibleOnly);
 
             var response = await client.CallAsync<GetBindingErrorsResponse>("wpf/get_binding_errors", request, cancellationToken);
             response = response with
@@ -854,10 +856,10 @@ public sealed partial class AutomationController
     public async Task<GetValidationErrorsResponse> GetValidationErrorsAsync(
         long? windowHandle = null,
         string? rootXPath = null,
-        int depth = 6,
+        int depth = 200,
         bool visibleOnly = false,
         int maxErrors = 100,
-        int maxNodes = 2000,
+        int maxNodes = int.MaxValue,
         int maxValueLength = 500,
         CancellationToken cancellationToken = default)
     {

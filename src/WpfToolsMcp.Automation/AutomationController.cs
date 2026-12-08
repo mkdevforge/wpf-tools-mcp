@@ -888,6 +888,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
 
             var windows = GetAllTopLevelWindows(application, automation)
                 .Select(ToWindowInfo)
+                .Concat(GetPopupWindows(application))
+                .DistinctBy(window => window.Handle)
                 .ToArray();
 
             var response = new ListWindowsResponse(application.ProcessId, application.Name, windows);
@@ -964,7 +966,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             }
 
             var autoBackendRoute = requestedBackend == InspectionBackend.Auto
-                ? GetAutoBackendRoute(window)
+                ? GetAutoBackendRoute(window, request.Locator)
                 : AutoBackendRoute.ProbeWpfThenUia;
 
             if (requestedBackend == InspectionBackend.Auto &&
@@ -1514,6 +1516,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 base64 = Convert.ToBase64String(bytes);
             }
 
+            var popups = hasElementTarget ? [] : GetOpenPopups(new IntPtr(windowHandleUsed));
             var response = WithScreenshotRoutingMetadata(new TakeScreenshotResponse(
                 Path: ClientPathMap.Current.ToClient(outputPath),
                 Width: bitmapToSave.Width,
@@ -1526,8 +1529,13 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 CaptureModeUsed: captureModeUsed,
                 Base64: base64)
             {
+                Warning = GetScreenFitWarning(new IntPtr(windowHandleUsed)),
                 Viewport = capturedViewport,
-                Correlation = correlation
+                Correlation = correlation,
+                Popups = popups.Count > 0 ? popups : null,
+                PopupsCaptured = popups.Count > 0
+                    ? captureModeUsed == ScreenshotCaptureMode.Screen && popups.All(popup => GetUnion(capturedBounds, popup.Bounds) == capturedBounds)
+                    : null
             }, hasElementTarget, backendUsed, fallback);
 
             trace?.SetSummary(
@@ -1872,6 +1880,28 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(requestedMode), requestedMode, "Unsupported capture mode.");
         }
 
+        // PrintWindow does not include open menus, drop-down lists, and tooltips.
+        var windowHandle = window.Properties.NativeWindowHandle.Value;
+        if (requestedBounds is null && IsForegroundWithPopups(windowHandle) && GetOpenPopups(windowHandle) is { Count: > 0 } popups)
+        {
+            if (!includeOverlay)
+            {
+                HighlightOverlay.Hide();
+            }
+
+            var clipped = false;
+            var boundsWithPopups = ClampToVirtualScreen(
+                popups.Aggregate(containerBounds, (bounds, popup) => GetUnion(bounds, popup.Bounds)),
+                virtualScreen,
+                ref clipped);
+            if (IsEmpty(boundsWithPopups))
+            {
+                throw new InvalidOperationException("Requested bounds are outside the capture area.");
+            }
+
+            return (CaptureScreenRegion(boundsWithPopups), boundsWithPopups, requestedBounds, clipped, ScreenshotCaptureMode.Screen);
+        }
+
         // Auto: prefer PrintWindow when it can satisfy the request; fall back to screen capture.
         if (requestedBounds is not null && clip == ScreenshotClipMode.None && printWindowWasClipped)
         {
@@ -2087,7 +2117,17 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             var directory = Path.GetDirectoryName(fullPath);
             if (!string.IsNullOrWhiteSpace(directory))
             {
-                Directory.CreateDirectory(directory);
+                try
+                {
+                    Directory.CreateDirectory(directory);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && ClientPathMap.Current.Mappings.Count > 0)
+                {
+                    throw new ArgumentException(
+                        $"The server runs on another machine, which cannot write to '{directory}'. " +
+                        $"Use a path in '{ClientPathMap.Current.Mappings[0].ClientPath}', or omit outputPath.",
+                        ex);
+                }
             }
 
             return fullPath;
@@ -3158,7 +3198,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     throw new InvalidOperationException("focused_element_unavailable: the session window is focused, but no child input target is focused.");
                 }
 
-                if (!IsElementWithinWindow(window, element, rawWalker))
+                if (!IsElementWithinWindow(window, element, rawWalker) && !IsElementInPopupOfWindow(window, element))
                 {
                     throw new InvalidOperationException("focused_element_outside_session: the currently focused element does not belong to the active session window.");
                 }
@@ -4128,6 +4168,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         if (container.ControlType == ControlType.ComboBox)
         {
             var comboBox = container.AsComboBox();
+            var expandCollapse = container.Patterns.ExpandCollapse.PatternOrDefault;
+            var wasExpanded = IsExpanded(expandCollapse);
             if (hasIndex)
             {
                 comboBox.Select(request.Index!.Value);
@@ -4135,6 +4177,12 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             else
             {
                 comboBox.Select(request.Text!);
+            }
+
+            // The selection opens the list. Leave it open only if it was open before.
+            if (!wasExpanded && IsExpanded(expandCollapse))
+            {
+                TryCollapse(expandCollapse!);
             }
 
             if (UiDelayMs > 0)
@@ -4631,9 +4679,11 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         var effects = new InteractionEffectTracker();
         var hasLocator = request.Locator is not null;
         var hasElementId = !string.IsNullOrWhiteSpace(request.ElementId);
-        if (hasLocator == hasElementId)
+        var hasStartPoint = request.FromX is not null && request.FromY is not null;
+        if ((hasLocator ? 1 : 0) + (hasElementId ? 1 : 0) + (hasStartPoint ? 1 : 0) != 1 ||
+            (request.FromX is null) != (request.FromY is null))
         {
-            throw new ArgumentException("drag requires exactly one of: locator OR elementId.");
+            throw new ArgumentException("drag requires exactly one of: locator, elementId, or both fromX and fromY.");
         }
 
         var hasTargetLocator = request.TargetLocator is not null;
@@ -4785,7 +4835,17 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             cancellationToken).ConfigureAwait(false);
 
         Point start;
-        if (hasElementId)
+        if (hasStartPoint)
+        {
+            start = new Point(request.FromX!.Value, request.FromY!.Value);
+            var startWindow = WindowFromPoint(new NativeMousePoint(start.X, start.Y));
+            if (startWindow == IntPtr.Zero || GetRootOwnerWindow(startWindow) != GetRootOwnerWindow(window.Properties.NativeWindowHandle.Value))
+            {
+                throw new InvalidOperationException(
+                    $"mouse_target_occluded: the start point ({start.X}, {start.Y}) is outside the window, or another window covers it.");
+            }
+        }
+        else if (hasElementId)
         {
             var handle = sourceHandleFromId ?? RequireHandle(request.ElementId!.Trim());
             if (handle.Backend == InspectionBackend.Wpf)
@@ -5024,7 +5084,13 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         var response = new DragResponse(
             Dragged: true,
             MethodUsed: "mouse",
-            Effects: effects.ToContract());
+            Effects: effects.ToContract())
+        {
+            FromX = start.X,
+            FromY = start.Y,
+            ToX = end.X,
+            ToY = end.Y
+        };
         trace?.SetSummary($"dragged={response.Dragged} method={response.MethodUsed}");
         return response;
         }
@@ -5100,7 +5166,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         var backendForLocator = request.Backend;
         if (hasLocator && backendForLocator == InspectionBackend.Auto)
         {
-            if (GetAutoBackendRoute(locatorWindow!) == AutoBackendRoute.Uia)
+            if (GetAutoBackendRoute(locatorWindow!, request.Locator) == AutoBackendRoute.Uia)
             {
                 backendForLocator = InspectionBackend.Uia;
             }
@@ -8741,7 +8807,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     : FindMainWindow(application, automation);
                 var resolvedWindowHandle = autoWindow.Properties.NativeWindowHandle.Value.ToInt64();
                 var wpfRootXPath = root?.XPath;
-                var canTryWpf = GetAutoBackendRoute(autoWindow) != AutoBackendRoute.Uia;
+                var canTryWpf = GetAutoBackendRoute(autoWindow, root) != AutoBackendRoute.Uia;
 
                 if (!canTryWpf)
                 {
@@ -8930,7 +8996,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         bool interactiveOnly = false,
         InteractiveMode interactiveMode = InteractiveMode.Heuristic,
         int maxResults = 25,
-        int maxNodes = 5000,
+        int? maxNodes = null,
         FindReturnFields returnFields = FindReturnFields.Minimal,
         bool includeElementIds = true,
         CancellationToken cancellationToken = default,
@@ -8942,8 +9008,12 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             var application = EnsureAttached();
             var automation = EnsureAutomation();
 
+            // interactiveOnly works without a query.
+            query ??= new FindElementsQuery();
             maxResults = Math.Clamp(maxResults, 1, 5000);
-            maxNodes = Math.Clamp(maxNodes, 1, 200_000);
+            // UI Automation reads each element from the other process, which is slow.
+            var maxWpfNodes = Math.Max(maxNodes ?? int.MaxValue, 1);
+            var maxUiaNodes = Math.Clamp(maxNodes ?? 5_000, 1, 200_000);
             IReadOnlyList<string>? warnings = null;
             BackendFallbackInfo? fallback = null;
             Window? autoWindow = null;
@@ -8965,7 +9035,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     InteractiveOnly: interactiveOnly,
                     InteractiveMode: interactiveMode,
                     MaxResults: maxResults,
-                    MaxNodes: maxNodes,
+                    MaxNodes: maxWpfNodes,
                     ReturnFields: returnFields,
                     IncludeElementIds: includeElementIds);
 
@@ -8980,7 +9050,9 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     var nextWarnings = responseWpf.Warnings is null
                         ? new List<string>(capacity: 1)
                         : new List<string>(responseWpf.Warnings);
-                    nextWarnings.Add($"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxNodes}) or narrowing root/query.");
+                    nextWarnings.Add(responseWpf.TruncatedReason == "timeLimit"
+                        ? $"find_elements scanned {responseWpf.ScannedNodes} nodes in the time limit and found no match. Narrow the search with root."
+                        : $"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxWpfNodes}) or narrowing root/query.");
                     responseWpf = responseWpf with { Warnings = nextWarnings };
                 }
                 trace?.SetSummary($"{responseWpf.BackendUsed} matches={responseWpf.ReturnedMatches} truncated={responseWpf.Truncated}");
@@ -8994,7 +9066,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     : FindMainWindow(application, automation);
                 var resolvedWindowHandle = autoWindow.Properties.NativeWindowHandle.Value.ToInt64();
                 var wpfRootXPath = root?.XPath;
-                var canTryWpf = GetAutoBackendRoute(autoWindow) != AutoBackendRoute.Uia;
+                var canTryWpf = GetAutoBackendRoute(autoWindow, root) != AutoBackendRoute.Uia;
 
                 if (!canTryWpf)
                 {
@@ -9053,7 +9125,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                         InteractiveOnly: interactiveOnly,
                         InteractiveMode: interactiveMode,
                         MaxResults: maxResults,
-                        MaxNodes: maxNodes,
+                        MaxNodes: maxWpfNodes,
                         ReturnFields: returnFields,
                         IncludeElementIds: includeElementIds);
 
@@ -9086,7 +9158,9 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                             var nextWarnings = responseWpf.Warnings is null
                                 ? new List<string>(capacity: 1)
                                 : new List<string>(responseWpf.Warnings);
-                            nextWarnings.Add($"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxNodes}) or narrowing root/query.");
+                            nextWarnings.Add(responseWpf.TruncatedReason == "timeLimit"
+                        ? $"find_elements scanned {responseWpf.ScannedNodes} nodes in the time limit and found no match. Narrow the search with root."
+                        : $"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxWpfNodes}) or narrowing root/query.");
                             responseWpf = responseWpf with { Warnings = nextWarnings };
                         }
                         trace?.SetSummary($"{responseWpf.BackendUsed} matches={responseWpf.ReturnedMatches} truncated={responseWpf.Truncated}");
@@ -9128,7 +9202,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 interactiveOnly,
                 interactiveMode,
                 maxResults,
-                maxNodes,
+                maxUiaNodes,
                 returnFields,
                 includeElementIds,
                 windowHwnd,
@@ -9149,7 +9223,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 var nextWarnings = finalResponse.Warnings is null
                     ? new List<string>(capacity: 1)
                     : new List<string>(finalResponse.Warnings);
-                nextWarnings.Add($"find_elements scanned {finalResponse.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxNodes}) or narrowing root/query.");
+                nextWarnings.Add($"find_elements scanned {finalResponse.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxUiaNodes}) or narrowing root/query.");
                 finalResponse = finalResponse with { Warnings = nextWarnings };
             }
             trace?.SetSummary($"{finalResponse.BackendUsed} matches={finalResponse.ReturnedMatches} truncated={finalResponse.Truncated}");
@@ -9838,7 +9912,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             AutomationId: node.AutomationId,
             Name: node.Name,
             ClassName: node.ClassName,
-            UiaXPath: node.XPath,
+            UiaXPath: UiaXPathPrefix + node.XPath,
             ChildrenCount: node.ChildrenCount,
             Children: node.Children.Select(ConvertToUiaTreeNode).ToArray());
 
@@ -11034,6 +11108,11 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         }
 
         var xpath = locator.XPath.Trim();
+        if (xpath.StartsWith(UiaXPathPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            xpath = xpath[UiaXPathPrefix.Length..];
+        }
+
         if (xpath.Length == 0)
         {
             return null;
@@ -12065,6 +12144,31 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             IsOffscreen: isOffscreen);
     }
 
+    private static bool IsExpanded(IExpandCollapsePattern? pattern)
+    {
+        try
+        {
+            return pattern?.ExpandCollapseState.Value == ExpandCollapseState.Expanded;
+        }
+        catch (Exception)
+        {
+            // The selection can remove the control, for example when it closes a dialog.
+            return false;
+        }
+    }
+
+    private static void TryCollapse(IExpandCollapsePattern pattern)
+    {
+        try
+        {
+            pattern.Collapse();
+        }
+        catch (Exception)
+        {
+            // The selection is done. It can disable or remove the control at any time.
+        }
+    }
+
     private static bool IsVisibleInTree(AutomationElement element, UiaTreeBuildContext context)
     {
         if (!HasValidBounds(element))
@@ -12282,13 +12386,14 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         CancellationToken cancellationToken)
     {
         if (query is null ||
-            (string.IsNullOrWhiteSpace(query.AutomationIdEquals) &&
+            (!interactiveOnly &&
+             string.IsNullOrWhiteSpace(query.AutomationIdEquals) &&
              string.IsNullOrWhiteSpace(query.AutomationIdContains) &&
              string.IsNullOrWhiteSpace(query.NameEquals) &&
              string.IsNullOrWhiteSpace(query.NameContains) &&
              string.IsNullOrWhiteSpace(query.TypeEquals)))
         {
-            throw new ArgumentException("find_elements requires a non-empty query.");
+            throw new ArgumentException("find_elements requires an automation ID, a name, or a type in query, or interactiveOnly=true.");
         }
 
         var matches = new List<ElementRef>();

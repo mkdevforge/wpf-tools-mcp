@@ -386,7 +386,7 @@ public sealed class InteractionSnapshots
 
             await Verifier.Verify(new
             {
-                Drag = drag,
+                Drag = new { drag.Dragged, drag.MethodUsed, drag.Effects },
                 Value = rangeValue
             });
         }

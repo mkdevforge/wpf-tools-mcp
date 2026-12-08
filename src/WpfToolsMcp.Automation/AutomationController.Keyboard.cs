@@ -313,7 +313,7 @@ public sealed partial class AutomationController
             throw new InvalidOperationException("focused_element_unavailable: the session window is focused, but no child input target is focused.");
         }
 
-        if (!IsElementWithinWindow(window, element, rawWalker))
+        if (!IsElementWithinWindow(window, element, rawWalker) && !IsElementInPopupOfWindow(window, element))
         {
             throw new InvalidOperationException("focused_element_outside_session: the currently focused element does not belong to the active session window.");
         }
