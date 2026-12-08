@@ -105,19 +105,19 @@ public sealed class ServerOptionsTests
     public void Hyper_v_sockets_require_a_token()
     {
         const string vmId = "5bc95c67-6bf8-4882-868f-d2b627465efd";
-        Assert.Throws<ArgumentException>(() => Parse(["--transport", "hyperv"]));
-        Assert.Throws<ArgumentException>(() => Parse(["--connect-hyperv-vm", vmId]));
+        Assert.Throws<ArgumentException>(() => Parse(["--transport", "hyperv", "--path-map", @"C:\a=D:\b"]));
+        Assert.Throws<ArgumentException>(() => Parse(["--connect-hyperv-vm", vmId, "--shared-folder", @"D:\b"]));
 
         var environment = new Dictionary<string, string> { ["WPF_TOOLS_MCP_HTTP_TOKEN"] = Token };
-        var server = Parse(["--transport", "hyperv", "--hyperv-port", "6000"], environment);
-        var client = Parse(["--connect-hyperv-vm", vmId, "--tunnel-port", "6001"], environment);
+        var server = Parse(["--transport", "hyperv", "--hyperv-port", "6000", "--path-map", @"C:\a=D:\b"], environment);
+        var client = Parse(["--connect-hyperv-vm", vmId, "--shared-folder", @"D:\b"], environment);
         Assert.Multiple(() =>
         {
             Assert.That(server.Transport, Is.EqualTo(ServerTransport.HyperV));
             Assert.That(server.HyperVPort, Is.EqualTo(6000));
             Assert.That(client.HyperVVmId, Is.EqualTo(Guid.Parse(vmId)));
             Assert.That(client.HyperVPort, Is.EqualTo(ServerOptions.DefaultHyperVPort));
-            Assert.That(client.TunnelPort, Is.EqualTo(6001));
+            Assert.That(client.SharedFolder, Is.EqualTo(@"D:\b"));
             Assert.That(client.HttpToken, Is.EqualTo(Token));
         });
     }
@@ -125,10 +125,11 @@ public sealed class ServerOptionsTests
     [TestCase("--connect-hyperv-vm", "my-vm")]
     [TestCase("--hyperv-port", "0")]
     [TestCase("--hyperv-port", "65536")]
-    [TestCase("--tunnel-port", "6001")]
+    [TestCase("--shared-folder", @"D:\b")]
+    [TestCase("--path-map", @"C:\c=D:\d")]
     public void Rejects_invalid_hyper_v_settings(string name, string value) =>
         Assert.Throws<ArgumentException>(() =>
-            Parse(["--transport", "hyperv", name, value], new() { ["WPF_TOOLS_MCP_HTTP_TOKEN"] = Token }));
+            Parse(["--transport", "hyperv", "--path-map", @"C:\a=D:\b", name, value], new() { ["WPF_TOOLS_MCP_HTTP_TOKEN"] = Token }));
 
     [Test]
     public void Hyper_v_addresses_survive_the_socket_format()

@@ -10,8 +10,8 @@ using ModelContextProtocol.Server;
 
 namespace WpfToolsMcp.McpServer;
 
-/// <summary>Runs on the Hyper-V host and connects MCP clients and scripts to the server in a VM.</summary>
-internal sealed class HyperVClient(Guid vmId, int port, string token, ILoggerFactory loggerFactory)
+/// <summary>Runs on the Hyper-V host and connects an MCP client to the server in a VM.</summary>
+internal sealed class HyperVClient(Guid vmId, int port, string token, string sharedFolder, ILoggerFactory loggerFactory)
 {
     private const uint ConnectTimeoutMs = 5_000;
 
@@ -27,7 +27,7 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, ILoggerFac
     {
         using var http = CreateHttpClient();
         await using var stdio = new StdioServerTransport("wpf-tools-mcp", loggerFactory);
-        await using var bridge = new Bridge(http, stdio, loggerFactory, _logger);
+        await using var bridge = new Bridge(http, new VmFileBridge(http, sharedFolder), stdio, loggerFactory, _logger);
 
         var pending = new HashSet<Task>();
         await foreach (var message in stdio.MessageReader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
@@ -35,37 +35,6 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, ILoggerFac
             // Requests run at the same time, so that a cancellation can reach the server.
             pending.RemoveWhere(task => task.IsCompleted);
             pending.Add(bridge.ForwardAsync(message, cancellationToken));
-        }
-    }
-
-    /// <summary>Forwards a loopback TCP port to the server in the VM until the process ends.</summary>
-    public async Task RunTunnelAsync(int tunnelPort, CancellationToken cancellationToken)
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, tunnelPort);
-        listener.Start();
-        while (true)
-        {
-            var client = await listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
-            _ = ForwardConnectionAsync(client, cancellationToken);
-        }
-    }
-
-    private async Task ForwardConnectionAsync(TcpClient client, CancellationToken cancellationToken)
-    {
-        using (client)
-        {
-            try
-            {
-                await using var remote = await ConnectAsync(cancellationToken).ConfigureAwait(false);
-                var local = client.GetStream();
-                await Task.WhenAny(
-                    local.CopyToAsync(remote, cancellationToken),
-                    remote.CopyToAsync(local, cancellationToken)).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is IOException or SocketException)
-            {
-                _logger.LogWarning("A connection to the VM failed: {Message}", ex.Message);
-            }
         }
     }
 
@@ -107,7 +76,7 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, ILoggerFac
         }
     }
 
-    private sealed class Bridge(HttpClient http, StdioServerTransport stdio, ILoggerFactory loggerFactory, ILogger logger) : IAsyncDisposable
+    private sealed class Bridge(HttpClient http, VmFileBridge files, StdioServerTransport stdio, ILoggerFactory loggerFactory, ILogger logger) : IAsyncDisposable
     {
         private readonly SemaphoreSlim _connectLock = new(1, 1);
         private Connection? _connection;
@@ -122,6 +91,7 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, ILoggerFac
 
             try
             {
+                await files.PrepareRequestAsync(message, cancellationToken).ConfigureAwait(false);
                 var connection = await GetConnectionAsync(null, message, cancellationToken).ConfigureAwait(false);
                 try
                 {
@@ -143,16 +113,42 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, ILoggerFac
                 logger.LogWarning(ex, "A message did not reach the server in the VM.");
                 if (message is JsonRpcRequest request)
                 {
-                    await stdio.SendMessageAsync(
-                        new JsonRpcError
-                        {
-                            Id = request.Id,
-                            Error = new JsonRpcErrorDetail { Code = (int)McpErrorCode.InternalError, Message = GetReason(ex) }
-                        },
+                    await SendErrorAsync(request.Id, GetReason(ex), cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private async Task DeliverAsync(JsonRpcMessage message, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await files.ProcessResponseAsync(message, cancellationToken).ConfigureAwait(false);
+                await stdio.SendMessageAsync(message, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "The files of a tool result did not arrive.");
+                if (message is JsonRpcMessageWithId response)
+                {
+                    await SendErrorAsync(
+                        response.Id,
+                        $"The tool ran in the VM, but its files did not arrive on this computer: {GetReason(ex)}",
                         cancellationToken).ConfigureAwait(false);
                 }
             }
         }
+
+        private Task SendErrorAsync(RequestId id, string reason, CancellationToken cancellationToken) =>
+            stdio.SendMessageAsync(
+                new JsonRpcError
+                {
+                    Id = id,
+                    Error = new JsonRpcErrorDetail { Code = (int)McpErrorCode.InternalError, Message = reason }
+                },
+                cancellationToken);
 
         public async ValueTask DisposeAsync()
         {
@@ -235,7 +231,8 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, ILoggerFac
                         continue;
                     }
 
-                    await stdio.SendMessageAsync(message, cancellationToken).ConfigureAwait(false);
+                    // A download must not hold back other messages.
+                    _ = DeliverAsync(message, cancellationToken);
                 }
             }
             catch (Exception ex) when (ex is OperationCanceledException or ChannelClosedException or IOException or HttpRequestException)

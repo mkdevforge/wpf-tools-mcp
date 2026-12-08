@@ -50,10 +50,8 @@ return 0;
 static async Task ConnectToVmAsync(ServerOptions options, Guid vmId)
 {
     using var loggerFactory = LoggerFactory.Create(ConfigureLogging);
-    var client = new HyperVClient(vmId, options.HyperVPort, options.HttpToken!, loggerFactory);
-    await (options.TunnelPort is { } tunnelPort
-        ? client.RunTunnelAsync(tunnelPort, CancellationToken.None)
-        : client.RunStdioAsync(CancellationToken.None));
+    var client = new HyperVClient(vmId, options.HyperVPort, options.HttpToken!, options.SharedFolder!, loggerFactory);
+    await client.RunStdioAsync(CancellationToken.None);
 }
 
 static async Task RunHttpAsync(ServerOptions options)
@@ -77,6 +75,10 @@ static async Task RunHttpAsync(ServerOptions options)
     var guard = new HttpAccessGuard(options.HttpToken, logger);
     app.Use(guard.InvokeAsync);
     app.MapMcp(options.HttpUrl.AbsolutePath);
+    if (options.Transport == ServerTransport.HyperV)
+    {
+        app.MapVmFiles(options.PathMappings[0].ServerPath);
+    }
 
     logger.LogInformation(
         "Listening for MCP clients on {Url} ({Access}).",

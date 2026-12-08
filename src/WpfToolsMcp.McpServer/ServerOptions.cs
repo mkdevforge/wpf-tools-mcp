@@ -29,8 +29,8 @@ internal sealed record ServerOptions
     /// <summary>Set on the host: connect to the server in this VM instead of running a server.</summary>
     public Guid? HyperVVmId { get; init; }
 
-    /// <summary>With <see cref="HyperVVmId"/>: forward this loopback port instead of serving stdio.</summary>
-    public int? TunnelPort { get; init; }
+    /// <summary>With <see cref="HyperVVmId"/>: the host folder to which the server maps its shared folder.</summary>
+    public string? SharedFolder { get; init; }
     public string? ArtifactDirectory { get; init; }
     public IReadOnlyList<PathMapping> PathMappings { get; init; } = [];
     public string[] HostArgs { get; init; } = [];
@@ -51,7 +51,7 @@ internal sealed record ServerOptions
         string? artifactDirectory = null;
         string? hyperVPort = null;
         string? hyperVVmId = null;
-        string? tunnelPort = null;
+        string? sharedFolder = null;
         var pathMaps = new List<string>();
 
         for (var i = 0; i < args.Length; i++)
@@ -85,9 +85,9 @@ internal sealed record ServerOptions
             {
                 hyperVVmId = value;
             }
-            else if (TryReadValue(args, ref i, "--tunnel-port", out value))
+            else if (TryReadValue(args, ref i, "--shared-folder", out value))
             {
-                tunnelPort = value;
+                sharedFolder = value;
             }
             else if (TryReadValue(args, ref i, "--path-map", out value))
             {
@@ -113,14 +113,20 @@ internal sealed record ServerOptions
             ArtifactDirectory = string.IsNullOrWhiteSpace(artifactDirectory) ? null : artifactDirectory,
             HyperVPort = hyperVPort is null ? DefaultHyperVPort : ParsePort("--hyperv-port", hyperVPort),
             HyperVVmId = hyperVVmId is null ? null : ParseVmId(hyperVVmId),
-            TunnelPort = tunnelPort is null ? null : ParsePort("--tunnel-port", tunnelPort),
+            SharedFolder = sharedFolder,
             PathMappings = pathMaps.Select(ClientPathMap.ParseMapping).ToArray(),
             HostArgs = remaining.ToArray()
         };
 
-        if (options.TunnelPort is not null && options.HyperVVmId is null)
+        if (options.HyperVVmId is null != options.SharedFolder is null)
         {
-            throw new ArgumentException("--tunnel-port requires --connect-hyperv-vm.");
+            throw new ArgumentException("--connect-hyperv-vm and --shared-folder require each other.");
+        }
+
+        if (options.Transport == ServerTransport.HyperV && options.PathMappings.Count != 1)
+        {
+            throw new ArgumentException(
+                "--transport hyperv requires one --path-map, which maps the shared folder of the VM to a host folder.");
         }
 
         if (httpUrl is not null && options.Transport != ServerTransport.Http)
