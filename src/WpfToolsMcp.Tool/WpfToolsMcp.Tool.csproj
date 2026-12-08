@@ -6,11 +6,13 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
 
     <PackAsTool>true</PackAsTool>
+    <!-- The scripts in the vm folder are not NuGet install scripts. -->
+    <NoWarn>$(NoWarn);NU5111</NoWarn>
     <ToolCommandName>wpf-tools-mcp</ToolCommandName>
 
     <PackageId>MkDevForge.WpfToolsMcp</PackageId>
@@ -28,6 +30,7 @@
     <MinVerDefaultPreReleaseIdentifiers>preview.0</MinVerDefaultPreReleaseIdentifiers>
 
     <ServerPublishDir>$(BaseIntermediateOutputPath)server-publish\</ServerPublishDir>
+    <VmProbePublishDir>$(BaseIntermediateOutputPath)vm-probe-publish\</VmProbePublishDir>
     <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackServerPayload</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
 
@@ -41,6 +44,8 @@
   <Target Name="PublishServerForTool">
     <RemoveDir Directories="$(ServerPublishDir)" />
     <Exec Command="dotnet publish ..\WpfToolsMcp.McpServer\WpfToolsMcp.McpServer.csproj -c $(Configuration) -o &quot;$(ServerPublishDir)&quot;" />
+    <RemoveDir Directories="$(VmProbePublishDir)" />
+    <Exec Command="dotnet publish ..\WpfToolsMcp.TestApp.Minimal\WpfToolsMcp.TestApp.Minimal.csproj -c $(Configuration) -o &quot;$(VmProbePublishDir)&quot;" />
   </Target>
 
   <Target Name="ValidateServerPayload" DependsOnTargets="PublishServerForTool">
@@ -65,6 +70,13 @@
     <ItemGroup>
       <TfmSpecificPackageFile Include="$(ServerPublishDir)**\*">
         <PackagePath>tools/$(TargetFramework)/any/server/</PackagePath>
+      </TfmSpecificPackageFile>
+      <!-- "wpf-tools-mcp vm": the scripts, and the application for the check. -->
+      <TfmSpecificPackageFile Include="$(VmProbePublishDir)**\*">
+        <PackagePath>tools/$(TargetFramework)/any/vm-probe/</PackagePath>
+      </TfmSpecificPackageFile>
+      <TfmSpecificPackageFile Include="..\..\scripts\vm\**\*.ps1" Exclude="..\..\scripts\vm\New-*.ps1;..\..\scripts\vm\guest\Setup-Guest.ps1">
+        <PackagePath>tools/$(TargetFramework)/any/vm/</PackagePath>
       </TfmSpecificPackageFile>
     </ItemGroup>
   </Target>

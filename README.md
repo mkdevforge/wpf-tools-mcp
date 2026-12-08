@@ -7,13 +7,15 @@ such as the visual tree, bindings, `DataContext`, dependency properties, layout,
 commands, styles, and templates.
 
 The target app needs no package or source change.
-The server speaks MCP over stdio. UIA tools still work when injection is
+The server speaks MCP over stdio, or over HTTP when it runs in a VM or on another
+machine. UIA tools still work when injection is
 unavailable.
 
 ## Install
 
-You need Windows 10 or 11. Installing the global tool requires the .NET 8 SDK or
-newer. The tool runs on the .NET 8 Desktop Runtime. The injected agent supports
+You need Windows 10 or 11. Installing the global tool requires the .NET 10 SDK or
+newer. The tool runs on the .NET 10 Desktop Runtime and the ASP.NET Core 10
+Runtime, which the .NET 10 SDK includes. The injected agent supports
 x86 and x64 WPF apps running on .NET 8 or newer.
 
 Published versions are previews, so install with `--prerelease`:
@@ -62,6 +64,20 @@ performance samples, element picking or highlighting, and window controls:
 You can also set `WPF_TOOLS_MCP_TOOL_PROFILE=diagnostics`. The aliases
 `diagnostic` and `full` select the same profile.
 
+## Optional: test on a VM
+
+Physical mouse and keyboard tests take over the desktop they run on. To move
+them to a Windows VM or spare Windows machine instead, run:
+
+```powershell
+wpf-tools-mcp vm setup --computer-name <address> --name my-vm
+```
+
+The `vm` commands require PowerShell 7.3 or later and the OpenSSH client. See
+the [VM guide](docs/vm-setup-guide.md) for full requirements and a prompt that
+lets your coding agent prepare the VM for your app, or
+[remote server](docs/remote-server.md) for the HTTP transport options.
+
 ## Run a session
 
 1. Call `launch_app` or `attach_to_app`. Keep the returned `sessionId`.
@@ -84,6 +100,7 @@ The `core` profile includes:
 |---|---|
 | Sessions | `launch_app`, `attach_to_app`, `detach_session`, `close_app`, `terminate_app`, `close_session`, `list_sessions` |
 | Windows and screenshots | `list_windows`, `set_active_window`, `take_screenshot`, `take_screenshot_sequence` |
+| Server environment | `get_server_environment` |
 | Inspection | `get_visual_tree`, `find_elements`, `resolve_element`, `get_element_properties`, `get_uia_locators`, `get_uia_tree`, `capture_diagnostic_snapshot` |
 | WPF details | `get_binding_info`, `get_command_info`, `get_binding_errors`, `get_validation_errors`, `get_data_context`, `get_computed_properties`, `get_computed_properties_batch`, `get_layout_context` |
 | Interaction | `click_element`, `invoke`, `type_text`, `send_keys`, `set_value`, `select_item`, `realize_item`, `scroll_to_element`, `drag`, `wait_for` |
@@ -304,6 +321,7 @@ dotnet pack src/WpfToolsMcp.Tool/WpfToolsMcp.Tool.csproj -c Release -o artifacts
 | `src/WpfToolsMcp.TestApp*` | integration test apps |
 | `tests/WpfToolsMcp.SnapshotTests` | NUnit and Verify tests |
 | `tools/WpfToolsMcp.McpSmokeRunner` | smoke runner for another WPF app |
+| `scripts/vm` | scripts that set up, check, and reset QA machines |
 | `references/snoopwpf` | pinned Snoop submodule |
 
 Read [architecture](docs/architecture.md) for process boundaries, routing, and

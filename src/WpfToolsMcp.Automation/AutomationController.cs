@@ -200,6 +200,11 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
     public Task<LaunchAppResponse> LaunchAsync(LaunchAppRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(request.ExePath);
+        request = request with
+        {
+            ExePath = ClientPathMap.Current.ToServer(request.ExePath),
+            WorkingDirectory = ClientPathMap.Current.ToServerOrNull(request.WorkingDirectory)
+        };
         EnsureNotAttached();
 
         if (Path.IsPathRooted(request.ExePath) && !File.Exists(request.ExePath))
@@ -916,6 +921,9 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 throw new ArgumentException("Provide either locator or elementId, not both.");
             }
 
+            // Fail before auto-scroll or backend work mutates the target when no capture can succeed.
+            InteractiveDesktop.EnsureAvailable("take_screenshot");
+
             var hasElementId = !string.IsNullOrWhiteSpace(request.ElementId);
             var requestedBackend = request.Backend;
             ElementHandle? elementHandle = null;
@@ -1507,7 +1515,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             }
 
             var response = WithScreenshotRoutingMetadata(new TakeScreenshotResponse(
-                Path: outputPath,
+                Path: ClientPathMap.Current.ToClient(outputPath),
                 Width: bitmapToSave.Width,
                 Height: bitmapToSave.Height,
                 Format: GetImageFormatName(request.Format),
@@ -1696,6 +1704,10 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             ScreenshotClipMode clip,
             bool includeOverlay)
     {
+        // Both screen and PrintWindow capture depend on a rendering, unlocked desktop; a capture
+        // taken without one can come back black and would be reported as a real screenshot.
+        InteractiveDesktop.EnsureAvailable("screen_capture");
+
         static Rect Intersect(Rect a, Rect b)
         {
             var left = Math.Max(a.X, b.X);
@@ -2066,7 +2078,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
     {
         if (!string.IsNullOrWhiteSpace(outputPath))
         {
-            var fullPath = Path.GetFullPath(outputPath);
+            var fullPath = Path.GetFullPath(ClientPathMap.Current.ToServer(outputPath));
             if (string.IsNullOrWhiteSpace(Path.GetExtension(fullPath)))
             {
                 fullPath = $"{fullPath}.{GetImageFileExtension(format)}";
@@ -2081,12 +2093,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             return fullPath;
         }
 
-        var screenshotDirectory = Environment.GetEnvironmentVariable("WPF_TOOLS_MCP_SCREENSHOT_DIR");
-        if (string.IsNullOrWhiteSpace(screenshotDirectory))
-        {
-            screenshotDirectory = Path.Combine(Path.GetTempPath(), "wpf-tools-mcp", "screenshots");
-        }
-
+        var screenshotDirectory = ArtifactLocations.GetScreenshotDirectory();
         Directory.CreateDirectory(screenshotDirectory);
         var filename = $"screenshot-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}.{GetImageFileExtension(format)}";
         return Path.Combine(screenshotDirectory, filename);
@@ -2634,6 +2641,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 policySetting: "allowPhysicalInput",
                 alternative: $"{semanticAlternative} Retry with interactionPolicy.allowPhysicalInput=true to permit fallback.");
         }
+
+        InteractiveDesktop.EnsureAvailable(operation);
     }
 
     private static InteractionEffects MarkSemanticAndGetEffects(InteractionEffectTracker effects)
@@ -2692,6 +2701,11 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 alternative: "Use a semantic action that can run in the background, or retry with interactionPolicy.allowForegroundActivation=true.");
         }
 
+        if (requiresForegroundTransition || isMinimized)
+        {
+            InteractiveDesktop.EnsureAvailable(operation);
+        }
+
         if (isMinimized && windowPattern is not null)
         {
             try
@@ -2743,6 +2757,11 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             }
         }
 
+        if (requiresForegroundTransition && policy.AllowPhysicalInput)
+        {
+            await CloseShellFlyoutAsync(windowHandle, focusWindow, effects, cancellationToken).ConfigureAwait(false);
+        }
+
         await Task.Delay(settleDelayMs, cancellationToken);
 
         var foregroundAfter = GetForegroundWindow();
@@ -2758,6 +2777,65 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             effects.MarkForegroundActivated();
         }
     }
+
+    /// <summary>
+    /// An open Start menu or Search flyout keeps the foreground and rejects activation of other
+    /// windows. Windows opens Start by itself at the first logon of a user. Escape closes it.
+    /// </summary>
+    private static async Task CloseShellFlyoutAsync(
+        IntPtr windowHandle,
+        bool focusWindow,
+        InteractionEffectTracker effects,
+        CancellationToken cancellationToken)
+    {
+        // The first Escape can clear only the search text.
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var foreground = GetForegroundWindow();
+            if (foreground == windowHandle || !IsShellFlyout(foreground))
+            {
+                return;
+            }
+
+            KeyboardInputEngine.SendSequence([new KeyStroke(KeyboardKey.Escape)], cancellationToken);
+            effects.MarkKeyboardInput();
+
+            for (var poll = 0; poll < 20 && GetForegroundWindow() == foreground; poll++)
+            {
+                await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (GetForegroundWindow() != windowHandle)
+            {
+                _ = TrySetForegroundWindowWithAttachedInput(windowHandle, focusWindow);
+                await Task.Delay(25, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static bool IsShellFlyout(IntPtr windowHandle)
+    {
+        if (windowHandle == IntPtr.Zero || GetWindowThreadProcessId(windowHandle, out var processId) == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var process = Process.GetProcessById((int)processId);
+            return IsShellFlyoutProcess(process.ProcessName);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            // The process exited.
+            return false;
+        }
+    }
+
+    internal static bool IsShellFlyoutProcess(string processName) =>
+        processName.Equals("SearchHost", StringComparison.OrdinalIgnoreCase) ||
+        processName.Equals("SearchApp", StringComparison.OrdinalIgnoreCase) ||
+        processName.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase);
 
     private static bool TrySetForegroundWindowWithAttachedInput(IntPtr windowHandle, bool focusWindow)
     {

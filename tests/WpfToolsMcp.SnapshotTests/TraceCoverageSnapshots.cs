@@ -162,6 +162,7 @@ public sealed class TraceResponseTests
     [Test]
     public async Task Trace_stop_omits_inline_events_by_default_and_preserves_full_artifact()
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         using var controller = new AutomationController();
         var traceStart = await controller.TraceStartAsync(TestSessionId, resetIfRunning: false);
         var outputPath = CreateOutputPath();
@@ -208,6 +209,7 @@ public sealed class TraceResponseTests
     [Test]
     public async Task Trace_stop_bounds_inline_events_and_reports_truncation_without_truncating_artifact()
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         using var controller = new AutomationController();
         var traceStart = await controller.TraceStartAsync(TestSessionId, resetIfRunning: false);
         var outputPath = CreateOutputPath();
@@ -251,6 +253,7 @@ public sealed class TraceResponseTests
     [Test]
     public async Task Trace_events_share_the_versioned_session_stream_envelope()
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         using var controller = new AutomationController();
         var traceStart = await controller.TraceStartAsync(TestSessionId, resetIfRunning: false);
         var outputPath = CreateOutputPath();
@@ -295,6 +298,7 @@ public sealed class TraceResponseTests
     [Test]
     public async Task Trace_retention_is_bounded_without_overloading_inline_truncation()
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         using var controller = new AutomationController();
         var traceStart = await controller.TraceStartAsync(TestSessionId, resetIfRunning: false);
         var outputPath = CreateOutputPath();
@@ -337,6 +341,7 @@ public sealed class TraceResponseTests
     [Test]
     public async Task Trace_text_is_bounded_and_duplicate_span_disposal_is_ignored()
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         using var controller = new AutomationController();
         var traceStart = await controller.TraceStartAsync(TestSessionId, resetIfRunning: false);
         var outputPath = CreateOutputPath();

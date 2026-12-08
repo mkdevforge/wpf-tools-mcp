@@ -1,0 +1,90 @@
+#Requires -Version 7.3
+<#
+.SYNOPSIS
+Proves that WPF Tools MCP can test applications on a QA machine.
+
+.DESCRIPTION
+"wpf-tools-mcp vm check" runs this script. It copies a small WPF application to
+the shared folder of the machine and uses it through the MCP server: it starts
+the application, reads its visual tree, double-clicks a button with the mouse,
+presses a key, and takes a screenshot. Then it closes the application and
+deletes it. Do not use the machine while the check runs.
+
+.EXAMPLE
+wpf-tools-mcp vm check --name my-vm
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [Alias('Name')] [string] $VmName,
+    [string] $ProbeDirectory
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandArgumentPassing = 'Standard'
+. (Join-Path $PSScriptRoot 'WpfQaVm.Common.ps1')
+
+$probeName = 'WpfToolsMcp.TestApp.Minimal'
+$info = Read-QaMachineInfo $VmName
+$address = Get-QaInfoValue $info 'address'
+$sharedFolder = Get-QaInfoValue $info 'sharedFolder'
+if (-not $address -or -not $sharedFolder) { throw "The MCP server is not installed on '$VmName' yet." }
+$token = Get-QaAccessToken (Join-Path (Get-QaVmStateDirectory $VmName) 'http-token.xml')
+
+$published = $null
+if (-not $ProbeDirectory) {
+    $ProbeDirectory = $published = Join-Path ([IO.Path]::GetTempPath()) "wpf-qa-probe-$([guid]::NewGuid().ToString('N'))"
+    $project = Join-Path $PSScriptRoot "..\..\src\$probeName\$probeName.csproj"
+    $output = & dotnet publish $project -c Release -o $published -nologo -v q 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed: $($output -join [Environment]::NewLine)" }
+}
+
+$hostProbe = Join-Path $sharedFolder "apps\wpf-tools-mcp-check-$([guid]::NewGuid().ToString('N'))"
+$connection = $null
+$call = $null
+$session = $null
+try {
+    $connection = Open-QaServerConnection $info $address $info.port $info.listen
+    $environment = Wait-QaServerReady $connection.Url $token ([TimeSpan]::FromMinutes(3))
+    Write-Step "Check: MCP server and unlocked desktop: ok (WPF render tier $($environment.rendering.wpfRenderTier))"
+
+    Copy-Item -LiteralPath $ProbeDirectory -Destination $hostProbe -Recurse
+    Write-Step 'Check: shared folder: ok'
+
+    $call = New-QaToolCaller $connection.Url $token
+    $session = (& $call 'launch_app' @{ exePath = Join-Path $hostProbe "$probeName.exe" }).sessionId
+    # This tool works only with the WPF agent, in both tool profiles.
+    $null = & $call 'get_computed_properties' @{ sessionId = $session; locator = @{ xpath = '/Window' }; propertyNames = @('Width') }
+    Write-Step 'Check: start and inspect a WPF application: ok'
+
+    $panel = '/Window/Border/AdornerDecorator/ContentPresenter/Grid/StackPanel'
+    $button = @{ xpath = "$panel/StackPanel/Button[1]" }
+    $click = & $call 'click_element' @{ sessionId = $session; locator = $button; clickType = 'double' }
+    if (-not $click.effects.mouseInput) { throw 'The double-click did not use the mouse.' }
+    $null = & $call 'send_keys' @{ sessionId = $session; locator = $button; sequence = @(@{ key = 'Space' }) }
+    # Two clicks come from the mouse, and one from the key.
+    Wait-Until {
+        $status = & $call 'get_element_properties' @{ sessionId = $session; locator = @{ xpath = "$panel/TextBlock[2]" } }
+        ($status | ConvertTo-Json -Depth 20) -match '"Clicks: 3"'
+    } ([TimeSpan]::FromSeconds(10)) 'the application to receive the mouse and keyboard input' 1
+    Write-Step 'Check: mouse and keyboard: ok'
+
+    $screenshot = (& $call 'take_screenshot' @{ sessionId = $session }).path
+    # The path comes from the other machine, and this script deletes the file.
+    if (-not [IO.Path]::GetFullPath($screenshot).StartsWith("$([IO.Path]::GetFullPath($sharedFolder).TrimEnd('\'))\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw "The screenshot '$screenshot' is not in the shared folder '$sharedFolder'."
+    }
+    if (-not (Test-Path -LiteralPath $screenshot)) { throw "This computer cannot open the screenshot '$screenshot'." }
+    Remove-Item -LiteralPath $screenshot -Force
+    Write-Step 'Check: screenshot: ok'
+}
+finally {
+    if ($session) {
+        try { $null = & $call 'close_app' @{ sessionId = $session } }
+        catch { Write-Warning "The test application did not close: $($_.Exception.Message)" }
+    }
+    Close-QaServerConnection $connection
+    Remove-Item -LiteralPath $hostProbe -Recurse -Force -ErrorAction SilentlyContinue
+    if ($published) { Remove-Item -LiteralPath $published -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+Write-Step "'$VmName' meets the requirements of WPF Tools MCP."

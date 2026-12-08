@@ -30,6 +30,16 @@ internal sealed class McpTestContext : IAsyncDisposable
         IReadOnlyDictionary<string, string?>? environmentVariables = null,
         CancellationToken cancellationToken = default)
     {
+        if (RemoteTestTarget.Enabled)
+        {
+            if (toolProfile != "diagnostics" || environmentVariables is not null)
+            {
+                Assert.Ignore("This test starts the server with its own options, so it runs only locally.");
+            }
+
+            return await ConnectHttpAsync(RemoteTestTarget.Url, RemoteTestTarget.Token, cancellationToken);
+        }
+
         ArgumentException.ThrowIfNullOrWhiteSpace(serverExePath);
         if (!File.Exists(serverExePath))
         {
@@ -62,6 +72,32 @@ internal sealed class McpTestContext : IAsyncDisposable
         var transport = new StdioClientTransport(transportOptions, NullLoggerFactory.Instance);
         var client = await McpClient.CreateAsync(transport, clientOptions: null, NullLoggerFactory.Instance, cancellationToken);
         return new McpTestContext(client, stderrLines);
+    }
+
+    /// <summary>Connects to a server that already listens on a Streamable HTTP endpoint.</summary>
+    public static async Task<McpTestContext> ConnectHttpAsync(
+        Uri endpoint,
+        string? bearerToken,
+        CancellationToken cancellationToken = default)
+    {
+        var transportOptions = new HttpClientTransportOptions
+        {
+            Endpoint = endpoint,
+            TransportMode = HttpTransportMode.StreamableHttp,
+            Name = "WpfToolsMcp.McpServer (HTTP tests)"
+        };
+
+        if (bearerToken is not null)
+        {
+            transportOptions.AdditionalHeaders = new Dictionary<string, string>
+            {
+                ["Authorization"] = $"Bearer {bearerToken}"
+            };
+        }
+
+        var transport = new HttpClientTransport(transportOptions, NullLoggerFactory.Instance);
+        var client = await McpClient.CreateAsync(transport, clientOptions: null, NullLoggerFactory.Instance, cancellationToken);
+        return new McpTestContext(client, new ConcurrentQueue<string>());
     }
 
     public async Task<IList<McpClientTool>> ListToolsAsync(CancellationToken cancellationToken = default) =>

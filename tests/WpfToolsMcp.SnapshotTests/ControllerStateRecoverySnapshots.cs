@@ -1110,6 +1110,7 @@ public sealed class ControllerStateRecoverySnapshots
     [Test]
     public async Task Reattach_revalidates_the_successor_after_predecessor_calls_drain()
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         var lifecycleProbeExe = CreateUniqueLifecycleProbeExecutable();
         var firstMarkerPath = CreateLifecycleMarkerPath();
         var failedReplacementMarkerPath = CreateLifecycleMarkerPath();
@@ -1276,6 +1277,7 @@ public sealed class ControllerStateRecoverySnapshots
         bool vetoClose = false,
         string? executablePath = null)
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         var exePath = executablePath ?? TestAppPaths.FindLifecycleProbeTestAppExecutable();
         var startInfo = new ProcessStartInfo
         {
@@ -1477,6 +1479,7 @@ public sealed class ControllerStateRecoverySnapshots
 
     private async Task<AttachToAppResponse> AttachByProcessNameAsync(bool includeExeSuffix)
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         var exePath = TestAppPaths.FindTestAppExecutable();
         var workingDirectory = Path.GetDirectoryName(exePath)!;
         var expectedProcessName = Path.GetFileNameWithoutExtension(exePath);

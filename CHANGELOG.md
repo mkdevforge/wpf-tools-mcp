@@ -7,7 +7,22 @@ affect packaging, CI, licensing, or compatibility.
 
 ## [Unreleased]
 
-- Added this repository changelog and reconstructed notes for every published
+## [0.1.0-preview.29] - 2026-12-08
+
+- Added `wpf-tools-mcp vm setup`, `vm check`, and `vm restart` to run the server
+  on a Windows VM or another Windows machine. See the
+  [VM guide](docs/vm-setup-guide.md).
+- Added the Streamable HTTP transport with an access token, a configurable
+  artifact folder, and client path mapping.
+- Added `get_server_environment`, and changed physical input, foreground
+  activation, and screenshots to fail with `interactive_desktop_unavailable`
+  when the server lacks an active, unlocked desktop.
+- Physical input now closes an open Start menu or Windows Search window that
+  blocks the target window.
+- Moved the tool and server to .NET 10 because .NET 8 is out of support. They
+  require the .NET 10 Desktop Runtime and the ASP.NET Core 10 Runtime, which the
+  .NET 10 SDK includes. Target apps on .NET 8 or newer still work.
+- Added this repository changelog with reconstructed notes for every published
   preview from its tagged commit range.
 
 ## [0.1.0-preview.28] - 2026-08-27
@@ -272,7 +287,8 @@ affect packaging, CI, licensing, or compatibility.
 - Restored snapshot tests in CI and fixed package publication to select each
   `.nupkg` file explicitly.
 
-[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.28...HEAD
+[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.29...HEAD
+[0.1.0-preview.29]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.28...v0.1.0-preview.29
 [0.1.0-preview.28]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.27...v0.1.0-preview.28
 [0.1.0-preview.27]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.26...v0.1.0-preview.27
 [0.1.0-preview.26]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.25...v0.1.0-preview.26

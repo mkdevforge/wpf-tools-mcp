@@ -2,7 +2,7 @@ namespace WpfToolsMcp.SnapshotTests;
 
 internal static class TestAppPaths
 {
-    public static string FindExecutable(string projectFolderName, string exeName)
+    public static string FindExecutable(string projectFolderName, string exeName, string targetFramework = "net8.0-windows")
     {
         var repoRoot = RepoRoot.Find();
         var binRoot = Path.Combine(repoRoot, "src", projectFolderName, "bin");
@@ -12,7 +12,7 @@ internal static class TestAppPaths
         }
 
         var candidates = Directory.EnumerateFiles(binRoot, $"{exeName}.exe", SearchOption.AllDirectories)
-            .Where(p => p.Contains("net8.0-windows", StringComparison.OrdinalIgnoreCase))
+            .Where(p => p.Contains(targetFramework, StringComparison.OrdinalIgnoreCase))
             .ToArray();
 
         if (candidates.Length == 0)
@@ -20,9 +20,10 @@ internal static class TestAppPaths
             throw new FileNotFoundException($"Could not find {exeName}.exe under '{binRoot}'.");
         }
 
-        return candidates
+        var executable = candidates
             .OrderByDescending(File.GetLastWriteTimeUtc)
             .First();
+        return RemoteTestTarget.Enabled ? RemoteTestTarget.CopyApplication(executable) : executable;
     }
 
     public static string FindTestAppExecutable() => FindExecutable("WpfToolsMcp.TestApp", "WpfToolsMcp.TestApp");
@@ -37,7 +38,9 @@ internal static class TestAppPaths
     public static string FindViewportProbeTestAppExecutable() =>
         FindExecutable("WpfToolsMcp.TestApp.ViewportProbe", "WpfToolsMcp.TestApp.ViewportProbe");
 
-    public static string FindMinimalTestAppExecutable() => FindExecutable("WpfToolsMcp.TestApp.Minimal", "WpfToolsMcp.TestApp.Minimal");
+    /// <summary>This application runs on .NET 10. The others run on .NET 8, the oldest version that the agent supports.</summary>
+    public static string FindMinimalTestAppExecutable() =>
+        FindExecutable("WpfToolsMcp.TestApp.Minimal", "WpfToolsMcp.TestApp.Minimal", "net10.0-windows");
 
     public static string FindFocusProbeTestAppExecutable() =>
         FindExecutable("WpfToolsMcp.TestApp.FocusProbe", "WpfToolsMcp.TestApp.FocusProbe");

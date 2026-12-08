@@ -34,7 +34,7 @@ body:
     attributes:
       label: Server environment
       description: Include Windows version, server architecture, .NET runtime, and MCP client.
-      placeholder: Windows 11; x64; .NET 8; Claude Desktop
+      placeholder: Windows 11; x64; .NET 10; Claude Desktop
     validations:
       required: true
 
@@ -43,7 +43,7 @@ body:
     attributes:
       label: Target application
       description: Include the target architecture and whether it runs elevated or under another user.
-      placeholder: WPF .NET 8 x64 application; same user; not elevated
+      placeholder: WPF .NET 10 x64 application; same user; not elevated
     validations:
       required: true
 

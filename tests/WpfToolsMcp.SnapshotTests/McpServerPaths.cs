@@ -12,7 +12,7 @@ internal static class McpServerPaths
         }
 
         var candidates = Directory.EnumerateFiles(binRoot, "WpfToolsMcp.McpServer.exe", SearchOption.AllDirectories)
-            .Where(p => p.Contains("net8.0-windows", StringComparison.OrdinalIgnoreCase))
+            .Where(p => p.Contains("net10.0-windows", StringComparison.OrdinalIgnoreCase))
             .ToArray();
 
         if (candidates.Length == 0)

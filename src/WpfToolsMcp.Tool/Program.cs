@@ -6,6 +6,11 @@ if (!OperatingSystem.IsWindows())
     return 1;
 }
 
+if (args is ["vm", ..])
+{
+    return VmCommand.Run(args[1..]);
+}
+
 var serverDir = Path.Combine(AppContext.BaseDirectory, "server");
 var serverExe = Path.Combine(serverDir, "WpfToolsMcp.McpServer.exe");
 var serverDll = Path.Combine(serverDir, "WpfToolsMcp.McpServer.dll");

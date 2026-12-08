@@ -103,6 +103,7 @@ public sealed class LocalDiagnosticEvidenceTests
     [Test]
     public async Task Trace_records_actionable_code_and_bounded_diagnostic_cause()
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         using var controller = new AutomationController();
         var traceStart = await controller.TraceStartAsync(TestSessionId, resetIfRunning: false);
         var outputPath = Path.Combine(
@@ -151,6 +152,7 @@ public sealed class LocalDiagnosticEvidenceTests
     [Test]
     public async Task Trace_records_non_actionable_exception_type_and_message()
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         using var controller = new AutomationController();
         var traceStart = await controller.TraceStartAsync(TestSessionId, resetIfRunning: false);
         var outputPath = Path.Combine(
@@ -189,6 +191,7 @@ public sealed class LocalDiagnosticEvidenceTests
     [Test]
     public async Task Trace_catches_a_failing_exception_message_getter()
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         using var controller = new AutomationController();
         var traceStart = await controller.TraceStartAsync(TestSessionId, resetIfRunning: false);
         var outputPath = Path.Combine(
@@ -227,6 +230,7 @@ public sealed class LocalDiagnosticEvidenceTests
     [Test]
     public async Task Trace_reuses_an_embedded_actionable_cause_without_an_inner_exception()
     {
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         using var controller = new AutomationController();
         var traceStart = await controller.TraceStartAsync(TestSessionId, resetIfRunning: false);
         var outputPath = Path.Combine(
