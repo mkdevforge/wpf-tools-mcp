@@ -75,7 +75,14 @@ MCP clients need no administrator rights.
   wpf-tools-mcp vm restart --name my-vm
   ```
 
-- **Update the server**: Update `wpf-tools-mcp` on your computer, then run `wpf-tools-mcp vm setup --hyper-v-vm "<VM name>" --name my-vm` again with the same flags.
+- **Update the server**: Update `wpf-tools-mcp` on your computer, then run `wpf-tools-mcp vm setup --hyper-v-vm "<VM name>" --name my-vm` again with the same flags. Setup keeps the access token, so your MCP client needs no change.
+- **Remove the setup** (PowerShell as administrator):
+
+  ```powershell
+  wpf-tools-mcp vm remove --name my-vm
+  ```
+
+  This removes the server, its settings, and the automatic logon from the machine, and the saved password and token from your computer. The VM itself stays, and so do `C:\WpfQa`, the .NET runtimes, and the power and lock settings. If the machine no longer exists, add `--local-only`.
 
 ## SSH setup
 
@@ -96,9 +103,9 @@ Use this path for VMware, VirtualBox, remote VMs, and physical Windows machines.
    wpf-tools-mcp vm setup --computer-name <address> --name my-vm --app-setup .\qa-vm-setup.ps1
    ```
 
-   Omit `--app-setup .\qa-vm-setup.ps1` if your application needs no extra setup. See [Setup flags](#setup-flags) for optional flags. When prompted, enter the QA user as `COMPUTER\user` for a local account or `DOMAIN\user` for a domain account, then enter the password.
+   Omit `--app-setup .\qa-vm-setup.ps1` if your application needs no extra setup. See [Setup flags](#setup-flags) for optional flags. When prompted, enter the QA user and password. For a domain account, use `DOMAIN\user`.
 
-3. If key-based SSH does not work yet, setup writes `%LOCALAPPDATA%\WpfToolsMcp\vms\my-vm\Prepare-QaMachine.ps1` (it holds no password) and stops. Copy it to the VM, log on as the QA user, open Windows PowerShell as administrator, and run:
+3. If key-based SSH does not work yet, setup writes `%LOCALAPPDATA%\WpfToolsMcp\vms\my-vm\Prepare-QaMachine.ps1` (plain text, without a password) and stops. Copy it to the VM, log on as the QA user, open Windows PowerShell as administrator, and run:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\Prepare-QaMachine.ps1
@@ -151,6 +158,13 @@ If you used `--listen Loopback`, point the client at `http://127.0.0.1:5765/mcp`
 
 - **Revert to a snapshot**: Restore your clean snapshot in your hypervisor, then run `wpf-tools-mcp vm check --name my-vm`.
 - **Update the server**: Update `wpf-tools-mcp` on your computer, then run `wpf-tools-mcp vm setup --computer-name <address> --name my-vm` again with the same flags. Setup keeps your existing access token and shared folder. Take a new snapshot afterwards.
+- **Remove the setup**:
+
+  ```powershell
+  wpf-tools-mcp vm remove --name my-vm
+  ```
+
+  This removes the server, its settings, and the automatic logon from the machine, and the saved password and token from your computer. The VM itself stays, and so do `C:\WpfQa`, the .NET runtimes, and the power and lock settings, and OpenSSH Server. If the machine no longer exists, add `--local-only`.
 
 ### Network security
 
@@ -181,8 +195,8 @@ Set up a Windows QA VM for testing this WPF application with WPF Tools MCP.
    - Use Windows PowerShell 5.1 syntax only.
    - Design it to run non-interactively as administrator in session 0.
    - Make it safe to run more than once.
-   - Exit with 0 for success, or 3010 if Windows must restart (setup restarts
-     Windows and does not run the script again).
+   - Exit with 0 when nothing is left to do, or 3010 if Windows must restart.
+     After the restart, setup runs the script again.
    - Put no secrets in the file.
    - Download installers only from official sources and verify their Authenticode
      signatures before running them. Note: without internet in the VM, the script
@@ -231,13 +245,24 @@ Set up a Windows QA VM for testing this WPF application with WPF Tools MCP.
 | Flag | Path | Effect |
 |---|---|---|
 | `--name <name>` | Both | Name of the settings folder (`%LOCALAPPDATA%\WpfToolsMcp\vms\<name>`) and of the MCP server in your client. |
-| `--app-setup <path>` | Both | Runs a script on the VM for app dependencies. If it returns `3010`, setup restarts Windows and does not run the script again. |
+| `--app-setup <path>` | Both | Runs a script on the VM for app dependencies. If it returns `3010`, setup restarts Windows and runs the script again, up to three times. The output goes to `app-setup.log` in the settings folder. |
 | `--tool-profile diagnostics` | Both | Installs the `diagnostics` profile with all tools instead of the default `core` profile. |
 | `--disable-automatic-updates` | Both | Turns off Windows automatic updates on the VM. |
 | `--no-auto-logon` | Both | Does not configure automatic logon for the QA user. |
 | `--ask-password` | Both | Prompts for the QA user and password again instead of reusing the saved credential. |
+| `--credential-file <path>` | Both | Reads the QA user and password from a file instead of a prompt. See [Setup without a prompt](#setup-without-a-prompt). |
 | `--no-checkpoint` | Hyper-V | Skips replacing the `wpf-qa-clean` checkpoint. |
 | `--listen Loopback` | SSH | Accepts MCP clients only through an SSH tunnel. Does not apply to Hyper-V. |
+| `--accept-new-host-key` | SSH | Accepts a new SSH host key. Use it after you reinstall the machine or return it to a state from before the setup. |
+
+### Setup without a prompt
+
+For a script or an agent, give setup the QA user in one of these ways:
+
+- Set the environment variables `WPF_QA_USER` and `WPF_QA_PASSWORD`. `Prepare-QaMachine.ps1` reads `WPF_QA_PASSWORD` too.
+- Run `Get-Credential | Export-Clixml qa-user.xml` once, and pass `--credential-file qa-user.xml`. Windows encrypts the password for your user on this computer.
+
+Without them, setup stops with an error if nobody can type.
 
 ## Example `qa-vm-setup.ps1`
 
@@ -278,7 +303,9 @@ exit 0
 
 ## Working with the VM
 
-- **One agent per VM**: Use one agent at a time per VM. There is one desktop, one mouse, and one keyboard, and two agents disturb each other.
+- **One agent per VM**: A VM has one desktop, one mouse, and one keyboard, so one MCP client at a time can use it. The first tool call takes the VM. Other clients get the error `vm_busy`, which names the client and its last call. The VM is free again when the client disconnects, calls `vm_lease` with `release`, or makes no call for 5 minutes. To take the VM from a client that is stuck, tell your agent to call `vm_lease` with `takeOver`. `get_server_environment` and `vm check` show who uses the VM.
+- **Scripts**: `wpf-tools-mcp vm call --name my-vm --tool <tool> --arguments '<JSON>'` calls one tool and writes the result as JSON.
+- **Old files**: The server and the connection delete screenshots, sequences, and traces in their `artifacts` folders after 14 days.
 - **No elevated applications**: The server in the VM runs without administrator rights, so it cannot test an application that runs as administrator.
 - **Inline screenshots**: `take_screenshot` with `includeImage=true` returns the picture to the agent directly.
 - **Display and console**: Set screen resolution and DPI scale inside the VM if your application needs specific values. Use your hypervisor's basic console window to watch the VM. Closing Remote Desktop or a Hyper-V enhanced session locks or disconnects the QA desktop, and minimizing Remote Desktop can stop rendering. Do not click, type, or change window focus in the VM while tests run.
@@ -313,7 +340,9 @@ exit 0
 | Antivirus flags or blocks `server\snoop\Snoop.InjectorLauncher.x64.exe` | Some antivirus programs flag the Snoop injector as a false positive. | Allow `server\snoop\Snoop.InjectorLauncher.x64.exe` in your antivirus software. On a managed computer, ask IT to allow it. |
 | `vm setup` writes `Prepare-QaMachine.ps1` and stops | OpenSSH Server is not running on the VM, or the SSH key is not authorized yet. | Copy `Prepare-QaMachine.ps1` to the VM, run `powershell -ExecutionPolicy Bypass -File .\Prepare-QaMachine.ps1` in an elevated PowerShell as the QA user, then run `vm setup` again. |
 | `OpenSSH Server could not be installed` or `OpenSSH.Server capability is not available` | WSUS, a policy, or the Windows image blocks Features on Demand. | Install OpenSSH Server on the VM from `https://github.com/PowerShell/Win32-OpenSSH/releases` and run the preparation script or `vm setup` again. |
-| `IDENTIFICATION HAS CHANGED` or `Host key verification failed` | You rebuilt or replaced the VM at the same address. | Remove the machine's line from `%LOCALAPPDATA%\WpfToolsMcp\vms\<name>\known_hosts` and run `vm setup` again. |
+| `The SSH host key of <address> changed` | You rebuilt the VM, returned it to a state from before the setup, or another machine uses the address. | If you expect the change, run `vm setup` again with `--accept-new-host-key`. |
+| `Nothing answers at <address>:5765` | The machine is off, has another address, or lost its setup after a reset. | Start the machine and check its address, or run `vm setup` again. |
+| `vm_busy` | Another MCP client uses the VM. | Wait, close that client, or tell your agent to take the VM over. |
 | `The host cannot open \\<address>\wpf-qa` | Windows already holds an SMB connection to `<address>` with another user name, or a policy blocks NTLM. | Run `net use \\<address> /delete` and run `vm setup` again. If a policy blocks NTLM, use a domain-joined machine. |
 | `The server reports that the desktop is not available` (`session_locked`, `session_disconnected`, `secure_desktop_active`, or `screensaver_running`) | The QA desktop is locked, disconnected after closing Remote Desktop or an enhanced session, or showing a UAC prompt. | Log on as the QA user in the hypervisor's basic console and unlock the desktop, or run `wpf-tools-mcp vm restart --name <name>`. |
 | `The server runs in session 0` or waiting for a logged-on desktop times out | The QA user has no interactive desktop session, for example with `--no-auto-logon`. | Log on as the QA user in the VM console, or run `vm setup` without `--no-auto-logon`. |

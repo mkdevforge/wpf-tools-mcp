@@ -88,7 +88,7 @@ public static class AgentTools
         [Description("Optional WPF XPath root for subtree")] string? rootXPath = null,
         [Description("Maximum depth (1 = root only)")] int depth = 200,
         [Description("Maximum errors returned")] int maxErrors = 200,
-        [Description("Maximum nodes scanned")] int maxNodes = 20_000,
+        [Description("Maximum nodes scanned")] int maxNodes = int.MaxValue,
         [Description("Only inspect visible elements")] bool visibleOnly = true,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
@@ -108,7 +108,7 @@ public static class AgentTools
         [Description("Maximum depth (1 = root only)")] int depth = 200,
         [Description("Only inspect visible elements")] bool visibleOnly = false,
         [Description("Maximum validation errors returned")] int maxErrors = 100,
-        [Description("Maximum nodes scanned")] int maxNodes = 20_000,
+        [Description("Maximum nodes scanned")] int maxNodes = int.MaxValue,
         [Description("Maximum characters returned for best-effort validation error content")] int maxValueLength = 500,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>

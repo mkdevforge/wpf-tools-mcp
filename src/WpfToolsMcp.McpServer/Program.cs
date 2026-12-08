@@ -49,7 +49,13 @@ return 0;
 
 static async Task ConnectToVmAsync(ServerOptions options, Guid vmId)
 {
+    const int artifactDays = 14;
     using var loggerFactory = LoggerFactory.Create(ConfigureLogging);
+    // "vm setup" made this folder for the files that come back from the VM.
+    _ = Task.Run(() => OldArtifacts.Delete(
+        Path.Combine(options.SharedFolder!, "artifacts"),
+        artifactDays,
+        loggerFactory.CreateLogger("WpfToolsMcp.Artifacts")));
     var client = new HyperVClient(vmId, options.HyperVPort, options.HttpToken!, options.SharedFolder!, loggerFactory);
     await client.RunStdioAsync(CancellationToken.None);
 }
@@ -68,12 +74,24 @@ static async Task RunHttpAsync(ServerOptions options)
         builder.WebHost.UseUrls(options.HttpUrl.GetLeftPart(UriPartial.Authority));
     }
 
-    AddMcpServer(builder.Services, options.Profile).WithHttpTransport();
+    var lease = new VmLease(TimeProvider.System);
+    builder.Services.AddSingleton(lease);
+    // This filter runs inside the error filter, which turns its exception into a tool error.
+    AddMcpServer(builder.Services, options.Profile)
+        .WithRequestFilters(filters => filters.AddCallToolFilter(VmLease.CreateCallToolFilter(lease)))
+        .WithTools<VmLeaseTools>(ToolSerializerOptions.Value)
+        .WithHttpTransport();
 
     var app = builder.Build();
     var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("WpfToolsMcp.Http");
+    if (options is { ArtifactDays: { } days, ArtifactDirectory: { } artifacts })
+    {
+        _ = Task.Run(() => OldArtifacts.Delete(artifacts, days, logger));
+    }
+
     var guard = new HttpAccessGuard(options.HttpToken, logger);
     app.Use(guard.InvokeAsync);
+    app.Use(lease.InvokeAsync);
     app.MapMcp(options.HttpUrl.AbsolutePath);
     if (options.Transport == ServerTransport.HyperV)
     {
@@ -114,18 +132,13 @@ static IMcpServerBuilder AddMcpServer(IServiceCollection services, ToolProfile p
             filters.AddCallToolFilter(McpToolErrorFilter.CreateCallToolFilter());
             filters.AddCallToolFilter(ScreenshotImageFilter.CreateCallToolFilter());
         });
-    var toolSerializerOptions = new JsonSerializerOptions(McpJsonUtilities.DefaultOptions)
-    {
-        AllowOutOfOrderMetadataProperties = true
-    };
-
     if (profile == ToolProfile.Diagnostics)
     {
-        mcpBuilder.WithToolsFromAssembly(serializerOptions: toolSerializerOptions);
+        mcpBuilder.WithToolsFromAssembly(serializerOptions: ToolSerializerOptions.Value);
     }
     else
     {
-        mcpBuilder.WithTools((IEnumerable<Type>)CoreToolRegistry.ToolTypes, toolSerializerOptions);
+        mcpBuilder.WithTools((IEnumerable<Type>)CoreToolRegistry.ToolTypes, ToolSerializerOptions.Value);
     }
 
     return mcpBuilder;

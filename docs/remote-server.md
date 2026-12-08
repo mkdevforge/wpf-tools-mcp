@@ -26,7 +26,12 @@ When a token is configured, clients must send `Authorization: Bearer <token>`
 or the server answers `401`. The server also answers `403` to every request
 with an `Origin` header, since browsers send `Origin` and MCP clients do not.
 Disconnecting leaves sessions and launched applications running, so a
-reconnecting client can pick them up again with `list_sessions`.
+reconnecting client can pick them up again with `list_sessions`. Sessions do not
+survive a restart of the server. Then use `attach_to_app`.
+
+One client at a time can use the desktop. Other clients get the error `vm_busy`
+until the first client disconnects, calls `vm_lease` with `release`, or makes no
+call for 5 minutes. `get_server_environment` and `list_sessions` always work.
 
 Example client configuration for Claude Code:
 
@@ -46,7 +51,9 @@ a call omits an explicit output path, the server falls back to these folders:
 | Traces | `traces` under the artifact folder, else `%TEMP%` |
 
 Set the artifact folder with `--artifact-dir <path>` or
-`WPF_TOOLS_MCP_ARTIFACT_DIR`.
+`WPF_TOOLS_MCP_ARTIFACT_DIR`. With `--artifact-days <n>`, the server deletes all
+files in the `--artifact-dir` folder that are older than `n` days when it starts.
+Without this option, it deletes nothing.
 
 When the server and client see the same shared folder under different paths,
 such as a host folder shared into a VM, configure a path map:

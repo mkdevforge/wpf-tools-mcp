@@ -56,7 +56,7 @@ public sealed partial class AutomationController
 
                 if (backend == InspectionBackend.Auto)
                 {
-                    autoRoute = GetAutoBackendRoute(window);
+                    autoRoute = GetAutoBackendRoute(window, request.Locator);
                     backend = SelectAutoBackend(autoRoute.Value, IsAgentConnected);
                 }
             }

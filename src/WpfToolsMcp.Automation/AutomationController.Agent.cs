@@ -815,7 +815,7 @@ public sealed partial class AutomationController
         string? rootXPath = null,
         int depth = 200,
         int maxErrors = 200,
-        int maxNodes = 20_000,
+        int maxNodes = int.MaxValue,
         CancellationToken cancellationToken = default,
         bool visibleOnly = true)
     {
@@ -859,7 +859,7 @@ public sealed partial class AutomationController
         int depth = 200,
         bool visibleOnly = false,
         int maxErrors = 100,
-        int maxNodes = 20_000,
+        int maxNodes = int.MaxValue,
         int maxValueLength = 500,
         CancellationToken cancellationToken = default)
     {

@@ -1,3 +1,4 @@
+using System.Collections;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -19,7 +20,7 @@ internal static partial class WpfVisualTreeInspector
     private const int MaxObservationBatch = 500;
     private const int MaxObservationPollSizingRetries = 3;
     private const int MaxObservationValueLength = 4_096;
-    private const int MaxObservationNodes = 200_000;
+    private const int MaxObservationNodes = 20_000;
     private const int MaxObservationPathLength = 512;
     private const int MaxObservationPayloadChars = 1_048_576;
 
@@ -79,7 +80,6 @@ internal static partial class WpfVisualTreeInspector
             includeOffViewport: true,
             interactiveOnly: false,
             interactiveMode: InteractiveMode.Heuristic,
-            maxNodes,
             cancellationToken);
 
         var element = resolved.Element;
@@ -499,6 +499,10 @@ internal static partial class WpfVisualTreeInspector
                     comparisonValue = TruncateObservationText(enumValue.ToString(), maxLength, out truncated);
                     scalar = JsonValue.Create((string)comparisonValue);
                     break;
+                case ICollection collection:
+                    scalar = DescribeObservedCollection(collection, maxLength, out truncated);
+                    comparisonValue = scalar.ToJsonString();
+                    break;
                 default:
                     return CreateSnapshot(new ObserveStateValue(
                         ObserveStateValueState.Unavailable,
@@ -523,6 +527,30 @@ internal static partial class WpfVisualTreeInspector
                 Truncated: truncated,
                 Error: error), error);
         }
+    }
+
+    /// <summary>The number of items, and the text of the first items.</summary>
+    private static JsonObject DescribeObservedCollection(ICollection collection, int maxLength, out bool truncated)
+    {
+        const int maxItems = 5;
+        const int maxItemLength = 64;
+        var items = new JsonArray();
+        var length = 0;
+        truncated = false;
+        foreach (var item in collection)
+        {
+            var text = TruncateObservationText(item?.ToString() ?? "null", Math.Min(maxItemLength, maxLength), out _);
+            length += text.Length;
+            if (items.Count == maxItems || length > maxLength)
+            {
+                truncated = true;
+                break;
+            }
+
+            items.Add(text);
+        }
+
+        return new JsonObject { ["count"] = collection.Count, ["firstItems"] = items };
     }
 
     private static ObservedValueSnapshot CreateSnapshot(

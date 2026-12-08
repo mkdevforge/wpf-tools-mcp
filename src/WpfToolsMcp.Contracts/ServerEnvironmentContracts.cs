@@ -59,4 +59,18 @@ public sealed record GetServerEnvironmentResponse(
     HardwareEnvironment Hardware,
     InteractiveDesktopStatus InteractiveDesktop,
     DisplayEnvironment Displays,
-    RenderingEnvironment Rendering);
+    RenderingEnvironment Rendering)
+{
+    /// <summary>The client that uses this machine, if the server lets one client at a time use it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public VmLeaseInfo? VmLease { get; init; }
+}
+
+public sealed record VmLeaseInfo(
+    string ClientName,
+    DateTimeOffset SinceUtc,
+    DateTimeOffset LastCallUtc,
+    bool HeldByYou);
+
+public sealed record VmLeaseResponse(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VmLeaseInfo? Holder);

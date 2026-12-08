@@ -32,6 +32,7 @@ internal static partial class McpToolErrorFilter
         "client_origin_unavailable",
         "element_disabled",
         "element_enabled_unknown",
+        "element_search_timeout",
         "focus_failed_uia_target",
         "focus_failed_wpf_target",
         "focus_unsupported_wpf_target",
@@ -371,11 +372,13 @@ internal static partial class McpToolErrorFilter
             "stale_process_candidate" =>
                 CreateKnownError("stale_process_candidate", "The selected process candidate is no longer valid.", true, ["list_process_candidates"], context),
             "stale_session" =>
-                CreateKnownError("stale_session", "The session is no longer valid.", true, ["attach_to_app"], context),
+                CreateKnownError("stale_session", "The session is no longer valid. If the application still runs, call attach_to_app to use it again.", true, ["attach_to_app"], context),
             "stale_window" =>
                 CreateKnownError("stale_window", "The window handle is no longer valid.", true, ["list_windows"], context),
             "window_closed" =>
                 CreateKnownError("stale_window", "The window handle is no longer valid.", true, ["list_windows"], context),
+            "vm_busy" =>
+                CreateKnownError("vm_busy", (message ?? "").Replace("vm_busy: ", ""), true, ["wait"], context, retryAfterMs: 30_000),
             "session_replacement_in_progress" =>
                 CreateKnownError("session_replacement_in_progress", "The session is being replaced.", true, ["retry"], context, retryAfterMs: 250),
             "target_process_still_running" =>

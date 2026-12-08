@@ -32,6 +32,9 @@ internal sealed record ServerOptions
     /// <summary>With <see cref="HyperVVmId"/>: the host folder to which the server maps its shared folder.</summary>
     public string? SharedFolder { get; init; }
     public string? ArtifactDirectory { get; init; }
+
+    /// <summary>Delete files in <see cref="ArtifactDirectory"/> that are older than this number of days. Null: keep all.</summary>
+    public int? ArtifactDays { get; init; }
     public IReadOnlyList<PathMapping> PathMappings { get; init; } = [];
     public string[] HostArgs { get; init; } = [];
 
@@ -49,6 +52,7 @@ internal sealed record ServerOptions
         string? httpUrl = null;
         string? tokenFile = null;
         string? artifactDirectory = null;
+        string? artifactDays = null;
         string? hyperVPort = null;
         string? hyperVVmId = null;
         string? sharedFolder = null;
@@ -76,6 +80,10 @@ internal sealed record ServerOptions
             else if (TryReadValue(args, ref i, "--artifact-dir", out value))
             {
                 artifactDirectory = value;
+            }
+            else if (TryReadValue(args, ref i, "--artifact-days", out value))
+            {
+                artifactDays = value;
             }
             else if (TryReadValue(args, ref i, "--hyperv-port", out value))
             {
@@ -111,12 +119,18 @@ internal sealed record ServerOptions
             Transport = ParseTransport(transport ?? getEnvironmentVariable("WPF_TOOLS_MCP_TRANSPORT")),
             HttpUrl = ParseHttpUrl(httpUrl ?? getEnvironmentVariable("WPF_TOOLS_MCP_HTTP_URL") ?? DefaultHttpUrl),
             ArtifactDirectory = string.IsNullOrWhiteSpace(artifactDirectory) ? null : artifactDirectory,
+            ArtifactDays = artifactDays is null ? null : ParseDays("--artifact-days", artifactDays),
             HyperVPort = hyperVPort is null ? DefaultHyperVPort : ParsePort("--hyperv-port", hyperVPort),
             HyperVVmId = hyperVVmId is null ? null : ParseVmId(hyperVVmId),
             SharedFolder = sharedFolder,
             PathMappings = pathMaps.Select(ClientPathMap.ParseMapping).ToArray(),
             HostArgs = remaining.ToArray()
         };
+
+        if (options.ArtifactDays is not null && options.ArtifactDirectory is null)
+        {
+            throw new ArgumentException("--artifact-days requires --artifact-dir.");
+        }
 
         if (options.HyperVVmId is null != options.SharedFolder is null)
         {
@@ -223,6 +237,11 @@ internal sealed record ServerOptions
         int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var port) && port is > 0 and <= IPEndPoint.MaxPort
             ? port
             : throw new ArgumentException($"{name} '{value}' is not a port number.");
+
+    private static int ParseDays(string name, string value) =>
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var days) && days is > 0 and <= 36_500
+            ? days
+            : throw new ArgumentException($"{name} '{value}' is not a number of days.");
 
     private static Guid ParseVmId(string value) =>
         Guid.TryParse(value, out var id)

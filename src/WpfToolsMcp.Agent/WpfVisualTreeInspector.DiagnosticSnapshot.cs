@@ -63,7 +63,6 @@ internal static partial class WpfVisualTreeInspector
             window,
             treeService,
             resolvedWindowHandle,
-            budget.MaxNodes,
             cancellationToken);
         var target = BuildElementRefWpf(
             ownerId,
@@ -141,8 +140,7 @@ internal static partial class WpfVisualTreeInspector
                                 IncludeProvenance: false,
                                 MaxProvenanceCandidates: 0),
                             cancellationToken,
-                            visibleOnly: false,
-                            maxNodes: budget.MaxNodes);
+                            visibleOnly: false);
 
                         if (propertyNamesTruncated)
                         {
@@ -179,8 +177,7 @@ internal static partial class WpfVisualTreeInspector
                             MaxAncestors: Math.Min(budget.MaxDepth, budget.MaxItems),
                             MaxSiblings: budget.MaxItems,
                             MaxGridDefinitions: budget.MaxItems),
-                        cancellationToken,
-                        maxResolutionNodes: budget.MaxNodes),
+                        cancellationToken),
                     normalize: static response => response with
                     {
                         Element = RemoveInternalAgentElementIds(response.Element)
@@ -206,8 +203,7 @@ internal static partial class WpfVisualTreeInspector
                             MaxProperties: budget.MaxItems,
                             ValueFormat: "string"),
                         cancellationToken,
-                        visibleOnly: false,
-                        maxNodes: budget.MaxNodes),
+                        visibleOnly: false),
                     normalize: response => NormalizeDiagnosticBindings(
                         response,
                         budget.MaxValueLength),
@@ -238,8 +234,7 @@ internal static partial class WpfVisualTreeInspector
                                 IncludeFrameworkProperties: false,
                                 PropertyAllowList: dataContextProperties),
                             cancellationToken,
-                            visibleOnly: false,
-                            maxNodes: budget.MaxNodes);
+                            visibleOnly: false);
 
                         if (dataContextPropertiesTruncated)
                         {
@@ -294,7 +289,6 @@ internal static partial class WpfVisualTreeInspector
         Window window,
         VisualTreeService treeService,
         long windowHandle,
-        int maxNodes,
         CancellationToken cancellationToken)
     {
         var hasLocator = request.Locator is not null;
@@ -334,7 +328,6 @@ internal static partial class WpfVisualTreeInspector
             includeOffViewport: true,
             interactiveOnly: false,
             interactiveMode: InteractiveMode.Heuristic,
-            maxNodes,
             cancellationToken);
     }
 

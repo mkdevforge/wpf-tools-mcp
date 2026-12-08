@@ -13,7 +13,6 @@ internal static partial class WpfVisualTreeInspector
     private const int MaxCommandAncestors = 32;
     private const int MaxCommandBindings = 512;
     private const int MaxCommandValueLength = 2_000;
-    private const int MaxCommandResolutionNodes = 200_000;
 
     public static GetCommandInfoResponse GetCommandInfo(
         string ownerId,
@@ -41,7 +40,6 @@ internal static partial class WpfVisualTreeInspector
             includeOffViewport: true,
             interactiveOnly: false,
             interactiveMode: InteractiveMode.Heuristic,
-            maxNodes: MaxCommandResolutionNodes,
             cancellationToken);
 
         var sourceElement = resolved.Element;
@@ -682,7 +680,6 @@ internal static partial class WpfVisualTreeInspector
                          window,
                          chainStart,
                          visibleOnly: false,
-                         maxNodes: MaxCommandResolutionNodes,
                          cancellationToken))
             {
                 result[element] = xpath;

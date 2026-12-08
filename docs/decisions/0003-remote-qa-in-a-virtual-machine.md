@@ -81,6 +81,10 @@ Two parts of the first plan were dropped:
   scaled picture if the client asks for it with `includeImage`.
 - A single-client lease. Several clients can share the server, like several
   stdio servers on one desktop. Sessions survive when a client reconnects.
+  Revised: two agents on one desktop took the focus from each other and reported
+  the result as application bugs. The server now lets one client at a time use
+  the desktop. The lease ends when the client releases it, disconnects, or is idle
+  for 5 minutes. Tools that do not touch the desktop stay open to all clients.
 
 ## Consequences
 

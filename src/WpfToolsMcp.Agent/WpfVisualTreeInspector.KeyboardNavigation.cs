@@ -113,7 +113,6 @@ internal static partial class WpfVisualTreeInspector
                 window,
                 element,
                 visibleOnly: false,
-                maxNodes: 8_000,
                 cancellationToken);
         }
         catch (Exception) when (element is ContentElement)

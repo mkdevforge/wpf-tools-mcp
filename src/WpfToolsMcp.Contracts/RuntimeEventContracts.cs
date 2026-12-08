@@ -17,6 +17,7 @@ public static class RuntimeEventSourceKinds
 public static class SubscriptionEventKinds
 {
     public const string BindingErrorAdded = "binding_error_added";
+    public const string BindingScanIncomplete = "binding_scan_incomplete";
     public const string PropertyInitial = "property_initial";
     public const string PropertyChanged = "property_changed";
     public const string Terminal = "subscription_terminal";

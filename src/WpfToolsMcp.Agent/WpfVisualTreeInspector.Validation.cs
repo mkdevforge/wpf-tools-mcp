@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -27,7 +28,8 @@ internal static partial class WpfVisualTreeInspector
         var requestedDepth = request.Depth <= 0 ? 1 : request.Depth;
         var depth = Math.Clamp(requestedDepth, 1, MaxValidationDepth);
         var maxErrors = Math.Clamp(request.MaxErrors, 1, 1000);
-        var maxNodes = Math.Clamp(request.MaxNodes, 1, 200_000);
+        var maxNodes = Math.Max(request.MaxNodes, 1);
+        var started = Stopwatch.GetTimestamp();
         var maxValueLength = Math.Clamp(request.MaxValueLength, 1, 2000);
 
         var window = ResolveWindow(request.WindowHandle);
@@ -58,8 +60,9 @@ internal static partial class WpfVisualTreeInspector
         var nodeBudgetExceeded = false;
         var depthBudgetExceeded = false;
 
-        var stack = new Stack<(DependencyObject Element, string XPath, int RemainingDepth)>();
-        stack.Push((rootObject, rootXPath, depth));
+        var timeLimitReached = false;
+        var stack = new Stack<(DependencyObject Element, TreePath Path, int RemainingDepth)>();
+        stack.Push((rootObject, new TreePath(rootXPath), depth));
 
         while (stack.Count > 0)
         {
@@ -72,7 +75,14 @@ internal static partial class WpfVisualTreeInspector
                 break;
             }
 
-            var (current, currentXPath, remainingDepth) = stack.Pop();
+            if (IsSearchTimeOver(started))
+            {
+                scanComplete = false;
+                timeLimitReached = true;
+                break;
+            }
+
+            var (current, currentPath, remainingDepth) = stack.Pop();
             scannedNodes++;
 
             if (!ReferenceEquals(current, rootObject) && request.VisibleOnly && !IsVisibleWpf(current))
@@ -93,7 +103,7 @@ internal static partial class WpfVisualTreeInspector
                     warningSet,
                     ref discoveredWarnings,
                     ref warningTextTruncated,
-                    $"validation_errors_unavailable:{currentXPath}:{ex.GetType().Name}");
+                    $"validation_errors_unavailable:{currentPath}:{ex.GetType().Name}");
             }
 
             if (currentErrors is not null && currentErrors.Count > 0)
@@ -119,7 +129,7 @@ internal static partial class WpfVisualTreeInspector
                             elementRef ??= BuildElementRefWpf(
                                 ownerId,
                                 current,
-                                currentXPath,
+                                currentPath.ToString(),
                                 FindReturnFields.Standard,
                                 includeElementId: false);
                             var error = currentErrors[errorIndex];
@@ -140,7 +150,7 @@ internal static partial class WpfVisualTreeInspector
                                 warningSet,
                                 ref discoveredWarnings,
                                 ref warningTextTruncated,
-                                $"validation_error_unavailable:{currentXPath}:{errorIndex}:{ex.GetType().Name}");
+                                $"validation_error_unavailable:{currentPath}:{errorIndex}:{ex.GetType().Name}");
                         }
                     }
                 }
@@ -164,7 +174,7 @@ internal static partial class WpfVisualTreeInspector
                     warningSet,
                     ref discoveredWarnings,
                     ref warningTextTruncated,
-                    $"validation_children_unavailable:{currentXPath}:{ex.GetType().Name}");
+                    $"validation_children_unavailable:{currentPath}:{ex.GetType().Name}");
                 continue;
             }
 
@@ -180,28 +190,9 @@ internal static partial class WpfVisualTreeInspector
                 continue;
             }
 
-            var labels = rawChildren.Select(GetXPathLabel).ToArray();
-            var countsByLabel = labels
-                .GroupBy(label => label, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
-            var runningIndexByLabel = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-            for (var i = rawChildren.Length - 1; i >= 0; i--)
+            foreach (var (child, childPath) in GetChildPaths(rawChildren, currentPath))
             {
-                var child = rawChildren[i];
-                var label = labels[i];
-                runningIndexByLabel.TryGetValue(label, out var reverseIndex);
-                reverseIndex++;
-                runningIndexByLabel[label] = reverseIndex;
-
-                var segment = label;
-                if (countsByLabel[label] > 1)
-                {
-                    var forwardIndex = countsByLabel[label] - reverseIndex + 1;
-                    segment = $"{label}[{forwardIndex}]";
-                }
-
-                stack.Push((child, $"{currentXPath}/{segment}", remainingDepth - 1));
+                stack.Push((child, childPath, remainingDepth - 1));
             }
         }
 
@@ -221,6 +212,11 @@ internal static partial class WpfVisualTreeInspector
         if (nodeBudgetExceeded)
         {
             truncatedReasons.Add("maxNodes");
+        }
+
+        if (timeLimitReached)
+        {
+            truncatedReasons.Add("timeLimit");
         }
 
         if (rootXPathTruncated)

@@ -250,6 +250,10 @@ public sealed record GetVisualTreeResponse(
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BackendFallbackInfo? Fallback { get; init; }
+
+    /// <summary>The tree as text, if the client asked for it. Then <see cref="Root"/> has no children.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Outline { get; init; }
 }
 
 public sealed record UiaTreeNode(
@@ -269,6 +273,10 @@ public sealed record GetUiaTreeResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TruncatedReason = null)
 {
     public long WindowHandleUsed { get; init; }
+
+    /// <summary>The tree as text, if the client asked for it. Then <see cref="Root"/> has no children.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Outline { get; init; }
 }
 
 public sealed record ElementSummary(
@@ -522,6 +530,10 @@ public sealed record TakeScreenshotResponse(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ScreenshotCorrelationResult? Correlation { get; init; }
 
+    /// <summary>Says that a part of the window is outside the screen.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Warning { get; init; }
+
     /// <summary>Open menus, drop-down lists, and tooltips of the window.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PopupInfo>? Popups { get; init; }
@@ -726,7 +738,12 @@ public sealed record SetWindowStateResponse(
     bool Updated,
     long WindowHandleUsed,
     WindowState State,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null)
+{
+    /// <summary>Says that a part of the window is outside the screen.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Warning { get; init; }
+}
 
 public sealed record DisplayInfo(
     string DeviceName,
@@ -1455,7 +1472,7 @@ public sealed record GetBindingErrorsRequest(
     string? RootXPath = null,
     int Depth = 200,
     int MaxErrors = 200,
-    int MaxNodes = 20_000,
+    int MaxNodes = int.MaxValue,
     bool VisibleOnly = true);
 
 public sealed record BindingErrorInfo(
@@ -1492,7 +1509,7 @@ public sealed record GetValidationErrorsRequest(
     int Depth = 200,
     bool VisibleOnly = false,
     int MaxErrors = 100,
-    int MaxNodes = 20_000,
+    int MaxNodes = int.MaxValue,
     int MaxValueLength = 500);
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

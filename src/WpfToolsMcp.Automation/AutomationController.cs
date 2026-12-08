@@ -966,7 +966,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             }
 
             var autoBackendRoute = requestedBackend == InspectionBackend.Auto
-                ? GetAutoBackendRoute(window)
+                ? GetAutoBackendRoute(window, request.Locator)
                 : AutoBackendRoute.ProbeWpfThenUia;
 
             if (requestedBackend == InspectionBackend.Auto &&
@@ -1529,6 +1529,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 CaptureModeUsed: captureModeUsed,
                 Base64: base64)
             {
+                Warning = GetScreenFitWarning(new IntPtr(windowHandleUsed)),
                 Viewport = capturedViewport,
                 Correlation = correlation,
                 Popups = popups.Count > 0 ? popups : null,
@@ -5159,7 +5160,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         var backendForLocator = request.Backend;
         if (hasLocator && backendForLocator == InspectionBackend.Auto)
         {
-            if (GetAutoBackendRoute(locatorWindow!) == AutoBackendRoute.Uia)
+            if (GetAutoBackendRoute(locatorWindow!, request.Locator) == AutoBackendRoute.Uia)
             {
                 backendForLocator = InspectionBackend.Uia;
             }
@@ -8800,7 +8801,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     : FindMainWindow(application, automation);
                 var resolvedWindowHandle = autoWindow.Properties.NativeWindowHandle.Value.ToInt64();
                 var wpfRootXPath = root?.XPath;
-                var canTryWpf = GetAutoBackendRoute(autoWindow) != AutoBackendRoute.Uia;
+                var canTryWpf = GetAutoBackendRoute(autoWindow, root) != AutoBackendRoute.Uia;
 
                 if (!canTryWpf)
                 {
@@ -8989,7 +8990,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         bool interactiveOnly = false,
         InteractiveMode interactiveMode = InteractiveMode.Heuristic,
         int maxResults = 25,
-        int maxNodes = 5000,
+        int? maxNodes = null,
         FindReturnFields returnFields = FindReturnFields.Minimal,
         bool includeElementIds = true,
         CancellationToken cancellationToken = default,
@@ -9002,7 +9003,9 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             var automation = EnsureAutomation();
 
             maxResults = Math.Clamp(maxResults, 1, 5000);
-            maxNodes = Math.Clamp(maxNodes, 1, 200_000);
+            // UI Automation reads each element from the other process, which is slow.
+            var maxWpfNodes = Math.Max(maxNodes ?? int.MaxValue, 1);
+            var maxUiaNodes = Math.Clamp(maxNodes ?? 5_000, 1, 200_000);
             IReadOnlyList<string>? warnings = null;
             BackendFallbackInfo? fallback = null;
             Window? autoWindow = null;
@@ -9024,7 +9027,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     InteractiveOnly: interactiveOnly,
                     InteractiveMode: interactiveMode,
                     MaxResults: maxResults,
-                    MaxNodes: maxNodes,
+                    MaxNodes: maxWpfNodes,
                     ReturnFields: returnFields,
                     IncludeElementIds: includeElementIds);
 
@@ -9039,7 +9042,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     var nextWarnings = responseWpf.Warnings is null
                         ? new List<string>(capacity: 1)
                         : new List<string>(responseWpf.Warnings);
-                    nextWarnings.Add($"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxNodes}) or narrowing root/query.");
+                    nextWarnings.Add($"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxWpfNodes}) or narrowing root/query.");
                     responseWpf = responseWpf with { Warnings = nextWarnings };
                 }
                 trace?.SetSummary($"{responseWpf.BackendUsed} matches={responseWpf.ReturnedMatches} truncated={responseWpf.Truncated}");
@@ -9053,7 +9056,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     : FindMainWindow(application, automation);
                 var resolvedWindowHandle = autoWindow.Properties.NativeWindowHandle.Value.ToInt64();
                 var wpfRootXPath = root?.XPath;
-                var canTryWpf = GetAutoBackendRoute(autoWindow) != AutoBackendRoute.Uia;
+                var canTryWpf = GetAutoBackendRoute(autoWindow, root) != AutoBackendRoute.Uia;
 
                 if (!canTryWpf)
                 {
@@ -9112,7 +9115,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                         InteractiveOnly: interactiveOnly,
                         InteractiveMode: interactiveMode,
                         MaxResults: maxResults,
-                        MaxNodes: maxNodes,
+                        MaxNodes: maxWpfNodes,
                         ReturnFields: returnFields,
                         IncludeElementIds: includeElementIds);
 
@@ -9145,7 +9148,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                             var nextWarnings = responseWpf.Warnings is null
                                 ? new List<string>(capacity: 1)
                                 : new List<string>(responseWpf.Warnings);
-                            nextWarnings.Add($"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxNodes}) or narrowing root/query.");
+                            nextWarnings.Add($"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxWpfNodes}) or narrowing root/query.");
                             responseWpf = responseWpf with { Warnings = nextWarnings };
                         }
                         trace?.SetSummary($"{responseWpf.BackendUsed} matches={responseWpf.ReturnedMatches} truncated={responseWpf.Truncated}");
@@ -9187,7 +9190,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 interactiveOnly,
                 interactiveMode,
                 maxResults,
-                maxNodes,
+                maxUiaNodes,
                 returnFields,
                 includeElementIds,
                 windowHwnd,
@@ -9208,7 +9211,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 var nextWarnings = finalResponse.Warnings is null
                     ? new List<string>(capacity: 1)
                     : new List<string>(finalResponse.Warnings);
-                nextWarnings.Add($"find_elements scanned {finalResponse.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxNodes}) or narrowing root/query.");
+                nextWarnings.Add($"find_elements scanned {finalResponse.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxUiaNodes}) or narrowing root/query.");
                 finalResponse = finalResponse with { Warnings = nextWarnings };
             }
             trace?.SetSummary($"{finalResponse.BackendUsed} matches={finalResponse.ReturnedMatches} truncated={finalResponse.Truncated}");
@@ -9897,7 +9900,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             AutomationId: node.AutomationId,
             Name: node.Name,
             ClassName: node.ClassName,
-            UiaXPath: node.XPath,
+            UiaXPath: UiaXPathPrefix + node.XPath,
             ChildrenCount: node.ChildrenCount,
             Children: node.Children.Select(ConvertToUiaTreeNode).ToArray());
 
@@ -11093,6 +11096,11 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         }
 
         var xpath = locator.XPath.Trim();
+        if (xpath.StartsWith(UiaXPathPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            xpath = xpath[UiaXPathPrefix.Length..];
+        }
+
         if (xpath.Length == 0)
         {
             return null;

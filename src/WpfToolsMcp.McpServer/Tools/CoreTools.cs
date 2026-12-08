@@ -281,11 +281,12 @@ public static class CoreInspectionTools
         [Description("Maximum depth")] int depth = 4,
         [Description("Maximum returned nodes")] int maxNodes = 500,
         [Description("Only include visible elements")] bool visibleOnly = true,
+        [Description(TreeOutline.ParameterDescription)] bool outline = false,
         CancellationToken cancellationToken = default) =>
-        McpToolErrors.RunAsync(() =>
+        McpToolErrors.RunAsync(async () =>
         {
             var (automation, effectiveWindowHandle) = sessions.GetController(sessionId, windowHandle);
-            return automation.RunExclusiveAsync(
+            var tree = await automation.RunExclusiveAsync(
                 () => automation.GetVisualTreeAsync(
                     InspectionBackend.Auto,
                     effectiveWindowHandle,
@@ -300,7 +301,8 @@ public static class CoreInspectionTools
                     fields: null,
                     cancellationToken,
                     autoInject: true),
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
+            return outline ? TreeOutline.ToOutline(tree) : tree;
         });
 
     [McpServerTool(Name = "find_elements", UseStructuredContent = true), Description("Find deterministic, bounded matches without dumping the full tree.")]
@@ -329,7 +331,7 @@ public static class CoreInspectionTools
                     interactiveOnly: interactiveOnly,
                     InteractiveMode.Heuristic,
                     maxResults,
-                    maxNodes: 5000,
+                    maxNodes: null,
                     returnFields,
                     includeElementIds: true,
                     cancellationToken,
@@ -413,20 +415,22 @@ public static class CoreInspectionTools
         [Description("Optional root locator for subtree")] CoreElementLocator? root = null,
         [Description("Maximum depth (1 = root only)")] int depth = 4,
         [Description("Maximum number of nodes returned")] int maxNodes = 200,
+        [Description(TreeOutline.ParameterDescription)] bool outline = false,
         CancellationToken cancellationToken = default) =>
-        McpToolErrors.RunAsync(() =>
+        McpToolErrors.RunAsync(async () =>
         {
             var (automation, effectiveWindowHandle) = sessions.GetController(sessionId, windowHandle);
-            return automation.RunExclusiveAsync(
+            var tree = await automation.RunExclusiveAsync(
                 () => automation.GetUiaTreeAsync(
                     effectiveWindowHandle,
                     root?.ToElementLocator(),
                     depth,
                     maxNodes,
                     visibleOnly: true,
-                    includeOffViewport: true,
+                    includeOffViewport: false,
                     cancellationToken),
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
+            return outline ? TreeOutline.ToOutline(tree) : tree;
         });
 }
 
@@ -450,7 +454,7 @@ public static class CoreWpfDiagnosticsTools
                     depth,
                     visibleOnly: false,
                     maxErrors: 100,
-                    maxNodes: 20_000,
+                    maxNodes: int.MaxValue,
                     maxValueLength: 500,
                     cancellationToken),
                 cancellationToken);
@@ -468,7 +472,7 @@ public static class CoreWpfDiagnosticsTools
         {
             var (automation, effectiveWindowHandle) = sessions.GetController(sessionId, windowHandle);
             return automation.RunExclusiveAsync(
-                () => automation.GetBindingErrorsAsync(effectiveWindowHandle, rootXPath, depth, maxErrors: 200, maxNodes: 20_000, cancellationToken),
+                () => automation.GetBindingErrorsAsync(effectiveWindowHandle, rootXPath, depth, maxErrors: 200, maxNodes: int.MaxValue, cancellationToken),
                 cancellationToken);
         });
 

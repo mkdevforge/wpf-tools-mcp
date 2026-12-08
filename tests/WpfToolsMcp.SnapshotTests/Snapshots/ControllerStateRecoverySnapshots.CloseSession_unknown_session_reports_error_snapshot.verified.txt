@@ -1,1 +1,1 @@
-Tool 'close_session' failed: stale_session: The session is no longer valid. Cause: System.InvalidOperationException: stale_session: Unknown sessionId 'missing-session'.
+Tool 'close_session' failed: stale_session: The session is no longer valid. If the application still runs, call attach_to_app to use it again. Cause: System.InvalidOperationException: stale_session: Unknown sessionId 'missing-session'.

@@ -299,7 +299,10 @@ public sealed partial class AutomationController
                 Updated: updated,
                 WindowHandleUsed: hwnd.ToInt64(),
                 State: request.State,
-                Effects: effects.ToContract());
+                Effects: effects.ToContract())
+            {
+                Warning = GetScreenFitWarning(hwnd)
+            };
 
             trace?.SetSummary($"{response.WindowHandleUsed} state={response.State} updated={response.Updated}");
             return response;
@@ -350,4 +353,23 @@ public sealed partial class AutomationController
             : IsZoomed(hwnd)
                 ? WindowState.Maximized
                 : WindowState.Normal;
+
+    /// <summary>Returns a warning if a part of the window is outside the screen, so that nobody can see or click it.</summary>
+    private static string? GetScreenFitWarning(IntPtr windowHandle)
+    {
+        // Windows gives normal and maximized windows an invisible border.
+        const int invisibleBorder = 24;
+        if (IsIconic(windowHandle) || !GetWindowRect(windowHandle, out var window))
+        {
+            return null;
+        }
+
+        var screen = DisplayDiagnostics.GetVirtualScreenBounds();
+        return window.Left < screen.X - invisibleBorder ||
+               window.Top < screen.Y - invisibleBorder ||
+               window.Left + window.Width > screen.X + screen.Width + invisibleBorder ||
+               window.Top + window.Height > screen.Y + screen.Height + invisibleBorder
+            ? $"A part of the window is outside the screen. Window: {window.Width}x{window.Height} at {window.Left},{window.Top}. Screen: {screen.Width}x{screen.Height} at {screen.X},{screen.Y}."
+            : null;
+    }
 }

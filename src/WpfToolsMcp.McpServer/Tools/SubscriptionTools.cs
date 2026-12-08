@@ -18,11 +18,11 @@ public static class SubscriptionTools
         [Description("Resolved WPF element handle; provide exactly one of locator or elementId")] string? elementId = null,
         [Description("Native window handle")] long? windowHandle = null,
         [Description("Allowlisted dependency-property names, for example Text, IsEnabled, or Width; at most 32 total watches")] string[]? dependencyProperties = null,
-        [Description("Allowlisted dotted DataContext paths, for example Phase or Nested.Mode; at most 32 total watches")] string[]? dataContextPaths = null,
+        [Description("Allowlisted DataContext paths, for example Phase, Nested.Mode, Items.Count, or Items[0].Value. A collection reports its count and first items; at most 32 total watches")] string[]? dataContextPaths = null,
         [Description("Include bounds, visibility, and enabled state with each observation")] bool includeVisualMetadata = false,
         [Description("Delivery cadence in milliseconds (20-10000); target-side notifications are captured between deliveries")] int cadenceMs = 50,
         [Description("Observation duration in milliseconds (1-300000)")] int durationMs = 30_000,
-        [Description("Maximum WPF nodes scanned when resolving a locator (1-20000; ignored for elementId)")] int maxNodes = 5_000,
+        [Description("Not used. The search for the element has no element limit")] int maxNodes = 5_000,
         [Description("Maximum target and server queued events (1-1000; oldest events are dropped when full)")] int maxQueue = 256,
         [Description("Maximum characters retained for each scalar value (1-4096)")] int maxValueLength = 512,
         [Description("Maximum serialized subscription-event characters, including envelope and payload, returned per source and poll (4096-1048576)")] int maxPayloadChars = 262_144,
@@ -103,7 +103,7 @@ public static class SubscriptionTools
             }, cancellationToken).ConfigureAwait(false);
         });
 
-    [McpServerTool(Name = "subscribe_binding_errors", UseStructuredContent = true), Description("Subscribe to binding errors in the WPF visual tree (poll-based). A source failure emits one terminal event and stops the worker. Requires inject_agent.")]
+    [McpServerTool(Name = "subscribe_binding_errors", UseStructuredContent = true), Description("Subscribe to binding errors in the WPF visual tree (poll-based). A binding_scan_incomplete event means that a scan did not read the whole tree. A source failure emits one terminal event and stops the worker. Requires inject_agent.")]
     public static Task<SubscribeBindingErrorsResponse> SubscribeBindingErrors(
         SessionManager sessions,
         SubscriptionManager subscriptions,
@@ -112,7 +112,7 @@ public static class SubscriptionTools
         [Description("Optional WPF XPath root for subtree")] string? rootXPath = null,
         [Description("Maximum depth (1 = root only)")] int depth = 200,
         [Description("Maximum errors returned per scan")] int maxErrors = 200,
-        [Description("Maximum nodes scanned per scan")] int maxNodes = 5000,
+        [Description("Maximum nodes scanned per scan. Default: no limit")] int maxNodes = int.MaxValue,
         [Description("Polling interval (ms)")] int pollIntervalMs = 1000,
         [Description("Maximum queued events (1-1000; oldest events are dropped when full)")] int maxQueue = 200,
         [Description("Maximum serialized subscription-event characters, including envelope and payload, returned per event and poll (4096-1048576)")] int maxPayloadChars = 262_144,

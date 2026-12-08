@@ -387,7 +387,6 @@ public sealed partial class AutomationController
                             ElementId: request.ElementId,
                             DependencyProperties: source == ObserveStateSource.DependencyProperty ? [path] : null,
                             DataContextPaths: source == ObserveStateSource.DataContextPath ? [path] : null,
-                            MaxNodes: 200_000,
                             DurationMs: Math.Max(1, timeoutMs + 1_000),
                             MaxEvents: 512,
                             MaxValueLength: 512,
