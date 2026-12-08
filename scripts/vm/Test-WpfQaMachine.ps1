@@ -69,6 +69,10 @@ try {
     Write-Step 'Check: mouse and keyboard: ok'
 
     $screenshot = (& $call 'take_screenshot' @{ sessionId = $session }).path
+    # The path comes from the other machine, and this script deletes the file.
+    if (-not [IO.Path]::GetFullPath($screenshot).StartsWith("$([IO.Path]::GetFullPath($sharedFolder).TrimEnd('\'))\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw "The screenshot '$screenshot' is not in the shared folder '$sharedFolder'."
+    }
     if (-not (Test-Path -LiteralPath $screenshot)) { throw "This computer cannot open the screenshot '$screenshot'." }
     Remove-Item -LiteralPath $screenshot -Force
     Write-Step 'Check: screenshot: ok'

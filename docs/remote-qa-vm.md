@@ -6,6 +6,10 @@ the QA machine. The agent stays on the host and connects to the server over
 HTTP. See [ADR 0003](decisions/0003-remote-qa-in-a-virtual-machine.md) for the
 design.
 
+To set up your own VM with the installed tool, see
+[Test your WPF application on a VM](vm-setup-guide.md). This page describes the
+scripts in the repository.
+
 The scripts in `scripts/vm` support three kinds of QA machine:
 
 | Kind | Create or register | Shared folder | Reset |

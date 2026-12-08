@@ -58,7 +58,7 @@ $shareName = 'wpf-qa'
 $stateDir = Get-QaVmStateDirectory $VmName
 $credentialPath = Join-Path $stateDir 'guest-credential.xml'
 $tokenPath = Join-Path $stateDir 'http-token.xml'
-$guestStaging = 'C:\ProgramData\WpfToolsMcp\server-staging'
+$guestStaging = 'C:\Program Files\WpfToolsMcp\server-staging'
 
 function Publish-Server {
     $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent

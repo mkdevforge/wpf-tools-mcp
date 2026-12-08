@@ -58,6 +58,20 @@ Run the server directly with:
 wpf-tools-mcp
 ```
 
+### Optional: Test on a VM
+
+Physical mouse and keyboard tests take over the desktop that they run on. To
+run them on your own VM or another Windows machine instead, use:
+
+```powershell
+wpf-tools-mcp vm setup --computer-name <address> --name my-vm
+```
+
+This needs PowerShell 7.3 or later. See
+[Test your WPF application on a VM](https://github.com/mkdevforge/wpf-tools-mcp/blob/main/docs/vm-setup-guide.md)
+for the requirements and for a prompt that lets your coding agent prepare the
+VM for your application.
+
 ## MCP Client Configuration
 
 The default `core` profile exposes the compact tool surface intended for normal

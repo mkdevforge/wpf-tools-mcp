@@ -21,7 +21,8 @@ The script:
 4. Checks the machine with Test-WpfQaMachine.ps1.
 
 Run the script again to update the server or to change the setup. Take a
-snapshot of the VM afterwards.
+snapshot of the VM afterwards. The script saves the credential of the QA user
+for the current Windows user (DPAPI). Use -AskPassword to enter it again.
 
 .EXAMPLE
 wpf-tools-mcp vm setup --computer-name 192.168.56.10 --name my-vm --app-setup .\qa-vm-setup.ps1
@@ -36,6 +37,7 @@ param(
     [ValidateSet('Network', 'Loopback')] [string] $Listen = 'Network',
     [switch] $DisableAutomaticUpdates,
     [switch] $NoAutoLogon,
+    [switch] $AskPassword,
     [string] $ServerDirectory,
     [string] $ProbeDirectory
 )
@@ -50,7 +52,7 @@ if ($AppSetup) {
 if (-not $Name) { $Name = ($ComputerName -replace '[^A-Za-z0-9_.-]', '-').Trim('-') }
 
 $credentialPath = Join-Path (Get-QaVmStateDirectory $Name) 'guest-credential.xml'
-if (-not $Credential -and (Test-Path -LiteralPath $credentialPath)) {
+if (-not $Credential -and -not $AskPassword -and (Test-Path -LiteralPath $credentialPath)) {
     $Credential = Import-Clixml -LiteralPath $credentialPath
 }
 
@@ -73,7 +75,7 @@ if ($architecture.Trim() -ne 'AMD64') { throw "The machine must be x64. It is $a
 # Copies a script to a folder that only administrators can change, runs it, and
 # returns its exit code: 0, or 3010 if Windows must restart.
 function Invoke-GuestScript([string] $Path) {
-    $directory = 'C:\ProgramData\WpfToolsMcp\setup'
+    $directory = 'C:\Program Files\WpfToolsMcp\setup'
     $null = Invoke-GuestSsh $info $ComputerName "Remove-Item -LiteralPath '$directory' -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force -Path '$directory' | Out-Null; icacls.exe '$directory' /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null; if (`$LASTEXITCODE) { throw 'icacls failed on the setup folder.' }"
     Copy-ToGuest $info $ComputerName @($Path) $directory
 

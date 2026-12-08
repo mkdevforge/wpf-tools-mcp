@@ -470,7 +470,9 @@ function Invoke-QaMachineInitialization(
     [string] $PublicKey,
     [securestring] $AutoLogonPassword,
     [bool] $DisableAutomaticUpdates) {
-    $guestDirectory = 'C:\ProgramData\WpfToolsMcp\initialize'
+    # Only administrators can write to Program Files, so no other user can
+    # replace a script that runs with administrator rights.
+    $guestDirectory = 'C:\Program Files\WpfToolsMcp\initialize'
     Invoke-Command -Session $Session -ScriptBlock {
         param($directory)
         New-Item -ItemType Directory -Force -Path $directory | Out-Null
@@ -522,7 +524,7 @@ function New-QaPreparationScript([string] $PublicKey, [string] $HostAddress, [bo
         '# Prepares this machine for QA runs with WPF Tools MCP. Run it once, as the QA'
         '# user, in an elevated Windows PowerShell.'
         "`$ErrorActionPreference = 'Stop'"
-        "`$directory = Join-Path `$env:ProgramData 'WpfToolsMcp\initialize'"
+        "`$directory = Join-Path `$env:ProgramFiles 'WpfToolsMcp\initialize'"
         'New-Item -ItemType Directory -Force -Path $directory | Out-Null'
     )
     foreach ($file in @('QaMachine.ps1', 'Initialize-QaMachine.ps1')) {
@@ -548,7 +550,9 @@ function Invoke-QaMachineInitializationOverSsh(
     [string] $PublicKey,
     [securestring] $AutoLogonPassword,
     [bool] $DisableAutomaticUpdates) {
-    $guestDirectory = 'C:\ProgramData\WpfToolsMcp\initialize'
+    # Only administrators can write to Program Files, so no other user can
+    # replace a script that runs with administrator rights.
+    $guestDirectory = 'C:\Program Files\WpfToolsMcp\initialize'
     $null = Invoke-GuestSsh $Info $Address "New-Item -ItemType Directory -Force -Path '$guestDirectory' | Out-Null"
     Copy-ToGuest $Info $Address @((Join-Path $PSScriptRoot 'guest\QaMachine.ps1'), (Join-Path $PSScriptRoot 'guest\Initialize-QaMachine.ps1')) $guestDirectory
 

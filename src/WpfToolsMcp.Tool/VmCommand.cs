@@ -20,6 +20,7 @@ internal static class VmCommand
               --listen Loopback            Accepts clients only through an SSH tunnel.
               --disable-automatic-updates  Turns Windows Update off on the machine.
               --no-auto-logon              Does not log the QA user on at every start.
+              --ask-password               Asks for the QA user again, for example after a typo.
 
           wpf-tools-mcp vm check --name <name>
               Tests the machine with a small application: mouse, keyboard, and screenshot.
