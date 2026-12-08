@@ -20,9 +20,10 @@ internal static class TestAppPaths
             throw new FileNotFoundException($"Could not find {exeName}.exe under '{binRoot}'.");
         }
 
-        return candidates
+        var executable = candidates
             .OrderByDescending(File.GetLastWriteTimeUtc)
             .First();
+        return RemoteTestTarget.Enabled ? RemoteTestTarget.CopyApplication(executable) : executable;
     }
 
     public static string FindTestAppExecutable() => FindExecutable("WpfToolsMcp.TestApp", "WpfToolsMcp.TestApp");

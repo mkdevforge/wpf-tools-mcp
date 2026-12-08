@@ -30,6 +30,16 @@ internal sealed class McpTestContext : IAsyncDisposable
         IReadOnlyDictionary<string, string?>? environmentVariables = null,
         CancellationToken cancellationToken = default)
     {
+        if (RemoteTestTarget.Enabled)
+        {
+            if (toolProfile != "diagnostics" || environmentVariables is not null)
+            {
+                Assert.Ignore("This test starts the server with its own options, so it runs only locally.");
+            }
+
+            return await ConnectHttpAsync(RemoteTestTarget.Url, RemoteTestTarget.Token, cancellationToken);
+        }
+
         ArgumentException.ThrowIfNullOrWhiteSpace(serverExePath);
         if (!File.Exists(serverExePath))
         {

@@ -2744,6 +2744,11 @@ public sealed partial class AutomationController : IDisposable
             }
         }
 
+        if (requiresForegroundTransition && policy.AllowPhysicalInput)
+        {
+            await CloseShellFlyoutAsync(windowHandle, focusWindow, effects, cancellationToken).ConfigureAwait(false);
+        }
+
         await Task.Delay(settleDelayMs, cancellationToken);
 
         var foregroundAfter = GetForegroundWindow();
@@ -2759,6 +2764,65 @@ public sealed partial class AutomationController : IDisposable
             effects.MarkForegroundActivated();
         }
     }
+
+    /// <summary>
+    /// An open Start menu or Search flyout keeps the foreground and rejects activation of other
+    /// windows. Windows opens Start by itself at the first logon of a user. Escape closes it.
+    /// </summary>
+    private static async Task CloseShellFlyoutAsync(
+        IntPtr windowHandle,
+        bool focusWindow,
+        InteractionEffectTracker effects,
+        CancellationToken cancellationToken)
+    {
+        // The first Escape can clear only the search text.
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var foreground = GetForegroundWindow();
+            if (foreground == windowHandle || !IsShellFlyout(foreground))
+            {
+                return;
+            }
+
+            KeyboardInputEngine.SendSequence([new KeyStroke(KeyboardKey.Escape)], cancellationToken);
+            effects.MarkKeyboardInput();
+
+            for (var poll = 0; poll < 20 && GetForegroundWindow() == foreground; poll++)
+            {
+                await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (GetForegroundWindow() != windowHandle)
+            {
+                _ = TrySetForegroundWindowWithAttachedInput(windowHandle, focusWindow);
+                await Task.Delay(25, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static bool IsShellFlyout(IntPtr windowHandle)
+    {
+        if (windowHandle == IntPtr.Zero || GetWindowThreadProcessId(windowHandle, out var processId) == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var process = Process.GetProcessById((int)processId);
+            return IsShellFlyoutProcess(process.ProcessName);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            // The process exited.
+            return false;
+        }
+    }
+
+    internal static bool IsShellFlyoutProcess(string processName) =>
+        processName.Equals("SearchHost", StringComparison.OrdinalIgnoreCase) ||
+        processName.Equals("SearchApp", StringComparison.OrdinalIgnoreCase) ||
+        processName.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase);
 
     private static bool TrySetForegroundWindowWithAttachedInput(IntPtr windowHandle, bool focusWindow)
     {

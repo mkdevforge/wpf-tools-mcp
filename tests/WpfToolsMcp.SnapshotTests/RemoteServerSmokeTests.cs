@@ -65,6 +65,16 @@ public sealed class RemoteServerSmokeTests
             var dataContext = await mcp.CallToolAsync<JsonObject>("get_data_context", Args(sessionId, ("locator", Locator("Basic_TextBox"))), ct);
             Assert.That(dataContext["element"]?["automationId"]?.GetValue<string>(), Is.EqualTo("Basic_TextBox"));
 
+            // Open Windows Search, which keeps the foreground. The next physical input must close it.
+            _ = await mcp.CallToolAsync<JsonObject>("send_keys", Args(sessionId,
+                ("locator", Locator("Basic_TextBox")),
+                ("interactionPolicy", PhysicalInput),
+                ("sequence", new object[]
+                {
+                    new Dictionary<string, object?> { ["key"] = "S", ["modifiers"] = new[] { "Windows" } }
+                })), ct);
+            await Task.Delay(TimeSpan.FromSeconds(3), ct);
+
             // Physical mouse input.
             var button = await GetPropertiesAsync(mcp, sessionId, "Basic_Button", ct);
             var mouse = await mcp.CallToolAsync<JsonObject>("mouse_click", Args(sessionId,
@@ -72,6 +82,7 @@ public sealed class RemoteServerSmokeTests
                 ("y", (int)(button.Element.Bounds.Y + button.Element.Bounds.Height / 2)),
                 ("interactionPolicy", PhysicalInput)), ct);
             Assert.That(mouse["effects"]?["mouseInput"]?.GetValue<bool>(), Is.True);
+            Assert.That(mouse["effects"]?["keyboardInput"]?.GetValue<bool>(), Is.True, "Escape must have closed Windows Search.");
             await WaitForAsync(async () => (await GetPropertiesAsync(mcp, sessionId, "Basic_ClickStatus", ct)).Element.Name == "Clicks: 1", ct);
 
             // Physical keyboard input.

@@ -1121,6 +1121,7 @@ public sealed class ControllerStateRecoverySnapshots
         Task<AttachToAppResponse>? replacementAttempt = null;
         var cleanupInvocations = 0;
         var releasePredecessorCall = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         using var sessions = new SessionManager();
         try
         {
@@ -1277,6 +1278,7 @@ public sealed class ControllerStateRecoverySnapshots
         string? executablePath = null)
     {
         var exePath = executablePath ?? TestAppPaths.FindLifecycleProbeTestAppExecutable();
+        RemoteTestTarget.IgnoreLocalOnlyTest();
         var startInfo = new ProcessStartInfo
         {
             FileName = exePath,
@@ -1487,6 +1489,7 @@ public sealed class ControllerStateRecoverySnapshots
         AttachToAppResponse? attached = null;
         try
         {
+            RemoteTestTarget.IgnoreLocalOnlyTest();
             process = Process.Start(new ProcessStartInfo
             {
                 FileName = exePath,

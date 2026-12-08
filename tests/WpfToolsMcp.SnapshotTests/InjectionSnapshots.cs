@@ -26,6 +26,7 @@ public sealed class InjectionSnapshots
 
         try
         {
+            RemoteTestTarget.IgnoreLocalOnlyTest();
             app = Process.Start(new ProcessStartInfo
             {
                 FileName = exePath,
