@@ -88,7 +88,7 @@ wpf-tools-mcp vm setup --computer-name <address> --name my-vm --app-setup .\qa-v
 
 Omit `--app-setup .\qa-vm-setup.ps1` if your application needs no extra setup. Optional flags:
 
-- `--tool-profile diagnostics`: installs the full 60-tool surface instead of the default 36-tool `core` profile.
+- `--tool-profile diagnostics`: installs the full tool surface instead of the default `core` profile.
 - `--listen Loopback`: accepts MCP clients only through an SSH tunnel.
 - `--disable-automatic-updates`: turns Windows automatic updates off on the VM.
 - `--no-auto-logon`: does not configure automatic logon for the QA user.
