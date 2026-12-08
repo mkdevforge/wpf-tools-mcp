@@ -357,13 +357,13 @@ public sealed partial class AutomationController
     /// <summary>Returns a warning if a part of the window is outside the screen, so that nobody can see or click it.</summary>
     private static string? GetScreenFitWarning(IntPtr windowHandle)
     {
-        // Windows gives normal and maximized windows an invisible border.
-        const int invisibleBorder = 24;
         if (IsIconic(windowHandle) || !GetWindowRect(windowHandle, out var window))
         {
             return null;
         }
 
+        // Windows gives normal and maximized windows an invisible border of 7 or 8 pixels at 96 DPI.
+        var invisibleBorder = (int)Math.Ceiling(10 * Math.Max(GetDpiForWindow(windowHandle), 96u) / 96.0);
         var screen = DisplayDiagnostics.GetVirtualScreenBounds();
         return window.Left < screen.X - invisibleBorder ||
                window.Top < screen.Y - invisibleBorder ||
