@@ -22,6 +22,18 @@ affect packaging, CI, licensing, or compatibility.
   elements.
 - `get_binding_errors` in the `diagnostics` profile can include hidden elements
   with `visibleOnly: false`.
+- Added `hover` and `mouse_wheel`. `drag` accepts a start point and reports where
+  the mouse button went down and up.
+- Screenshots of a foreground window, `list_windows`, `send_keys`, and `type_text`
+  now include open menus, drop-down lists, and tooltips.
+- `select_item` closes the drop-down list that it opened.
+- `take_screenshot` can return the picture with `includeImage: true`.
+- `find_elements` matches types that derive from the requested type, and lists
+  all interactive elements with `interactiveOnly: true`.
+- Fixed `wait_for` in windows with more than 5,000 elements.
+- Argument errors name the cause. Errors no longer contain stack traces.
+- `vm setup` no longer makes a temporary copy of the server on the host. Antivirus
+  programs quarantined the injector in that copy.
 
 ## [0.1.0-preview.29] - 2026-12-08
 

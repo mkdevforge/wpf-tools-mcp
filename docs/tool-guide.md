@@ -171,9 +171,16 @@ Prefer semantic operations because they do not depend on pointer position:
 - `realize_item` asks a UIA item-container provider to create one virtualized
   item by provider index or exact name.
 
-`click_element` can use semantic invocation or a physical click according to
-the element and requested mode. `drag`, `mouse_click`, `type_text`, and
-`send_keys` may require foreground activation and physical desktop input.
+`click_element` uses a semantic action for a single click when the element has
+one, and the mouse for a double or right click. `effects` in the result shows
+which one it was. In the `diagnostics` profile, `mouse_click` always uses the
+mouse.
+
+Use `hover` for tooltips and hover states. It moves the mouse to an element or a
+point, does not click, and leaves the pointer there. Use `mouse_wheel` to zoom or
+scroll with the wheel. `drag` starts at an element or at `fromX` and `fromY`.
+These tools, `mouse_click`, `type_text`, and `send_keys` may require foreground
+activation and physical desktop input.
 
 Set `allowForegroundActivation` or `allowPhysicalInput` to `false` on the
 session when those effects are unacceptable. Individual action tools can accept
@@ -186,7 +193,8 @@ After an action, verify a concrete postcondition. Useful choices are:
   or a structured combination of conditions
 - `get_element_properties` or a focused WPF diagnostic
 - `take_screenshot` for rendered output
-- `find_elements` when an action creates or removes controls
+- `find_elements` when an action creates or removes controls. With
+  `interactiveOnly: true` and no query, it lists the elements that take input
 
 Do not treat a successful input call as proof that application state changed.
 
@@ -205,7 +213,13 @@ item appears.
 
 `take_screenshot` can capture a window or element. The full diagnostics schema
 adds capture mode, clipping, annotation, viewport evidence, and correlation
-controls. File output is preferred over Base64 for large evidence.
+controls. With `includeImage: true`, the result also contains the picture, at most
+1280 pixels wide or high. The file keeps the full size.
+
+Open menus, drop-down lists, and tooltips are separate windows. A screenshot of a
+foreground window includes them and can be larger than the window.
+`popupsCaptured: false` means that the picture does not show the open `popups`.
+`list_windows` marks them with `isPopup`.
 
 `take_screenshot_sequence` resolves the target once, pins the HWND and capture
 rectangle, then writes ordered PNG files and a manifest. Use it for an animation

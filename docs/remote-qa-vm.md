@@ -5,7 +5,8 @@ over your desktop. The MCP server runs inside the QA machine's desktop session
 while your agent stays on the host and connects over HTTP. See
 [ADR 0003](decisions/0003-remote-qa-in-a-virtual-machine.md) for the design.
 
-To set up a VM with the installed global tool, see
+To set up a VM with the installed global tool, or a Hyper-V VM without a network,
+see
 [Test your WPF application on a VM](vm-setup-guide.md). This page covers the
 provisioning scripts in `scripts/vm`.
 
