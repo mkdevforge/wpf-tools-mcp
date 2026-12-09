@@ -7,6 +7,45 @@ affect packaging, CI, licensing, or compatibility.
 
 ## [Unreleased]
 
+- Fixed `vm setup` and `vm check` on a Hyper-V VM. Since preview.32, both failed
+  every time with "You cannot call a method on a null-valued expression",
+  because the check treated a free VM as busy. `vm setup` then also kept the old
+  server in the `wpf-qa-clean` checkpoint.
+- `get_element_properties` with a locator no longer returns a UI Automation
+  element without bounds when a live element has the same automation ID. If UI
+  Automation has only such a removed copy, the tool fails with
+  `uia_element_unavailable`. The tool lets UI Automation search for the
+  automation ID, which is much faster in a large window.
+- `click_element` on an item of an open menu is fast again. After the WPF agent
+  does not find the locator in the window, the open popups are searched before
+  UI Automation searches the whole window.
+- `take_screenshot` with a locator uses a WPF agent that is already in the
+  application. Before, it always used UI Automation.
+- Screenshot correlation gets the UI Automation tree in one call. With a
+  connected agent, the direct hit of UI Automation is the element that WPF hit
+  testing finds, as for the mouse tools, so an empty overlay is no longer the
+  direct hit. UI Automation XPaths read the labels of all siblings in one call.
+- An agent that is already in the application gets up to 3 seconds to accept
+  the connection. If it does not, the warning says so.
+- Errors for an ambiguous locator list up to 10 choices. The common start of
+  their XPaths is in the text once, and each choice says if it is visible.
+- An error text no longer repeats its cause in other words. Error results also
+  have `callDurationMs`.
+- `hover` and `mouse_wheel` return the element in `target`.
+- A tooltip text includes the text blocks of its template, and `hover` reads it
+  until it is stable.
+- A picture from `includeImage` that is scaled down comes with a text that gives
+  the scale.
+- `click_element` warns when a semantic click on a menu or drop-down button
+  opens nothing. The `click_element` of the core profile accepts `clickMode`, so
+  that you can click with the mouse.
+- WPF bounds of a shape are the bounds of its figure. All WPF bounds include the
+  transforms of the element.
+- A `root` locator uses a visible element first, so a hidden copy does not make
+  it ambiguous. `find_elements` with backend `Wpf` warns that it does not search
+  open popups.
+- UI Automation outlines give the control type after a class name.
+
 ## [0.1.0-preview.33] - 2026-12-09
 
 - Moved the overlay test control to the upper part of the test window. On the

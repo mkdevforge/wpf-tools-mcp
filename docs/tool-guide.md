@@ -199,7 +199,9 @@ Prefer semantic operations because they do not depend on pointer position:
 `click_element` uses a semantic action for a single click when the element has
 one, and the mouse for a double or right click. `effects` in the result shows
 which one it was. In the `diagnostics` profile, `mouse_click` always uses the
-mouse.
+mouse. Some menu buttons open their menu on the mouse press, so a semantic click
+does nothing. If a semantic click on a menu or drop-down button opens no popup,
+the result has a `warning`. Then click with `clickMode: mouseAlways`.
 
 Use `hover` for tooltips and hover states. It moves the mouse to an element or a
 point, does not click, and leaves the pointer there. Use `mouse_wheel` to zoom or
@@ -209,7 +211,8 @@ the target, the tool fails with `mouse_target_occluded` and names that element.
 In a WPF window with a connected agent, WPF hit testing finds the point, also for
 an element from UI Automation. So an element that is hidden or does not take the
 mouse, such as an empty overlay, does not cover the target. The result of
-`hover` lists the open popups with their text, such as the text of a tooltip.
+`hover` lists the open popups with their text, such as the text of a tooltip,
+and gives the element that the mouse went to in `target`.
 These tools, `mouse_click`, `type_text`, and `send_keys` may require foreground
 activation and physical desktop input. In `effects`, `foregroundActivated` is
 `true` only if the call had to put the window in front.
