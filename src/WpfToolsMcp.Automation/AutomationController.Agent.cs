@@ -2027,14 +2027,10 @@ public sealed partial class AutomationController
             return null;
         }
 
-        lock (_agentSync)
+        // Another connection can hold the pipe for a long time. After a timeout, do not wait again for each call.
+        if (DateTimeOffset.UtcNow.UtcTicks < Volatile.Read(ref _passiveConnectPausedUntilUtcTicks))
         {
-            // Another connection can hold the pipe for a long time. Do not wait again for each call.
-            if (_agentAutoConnectFailure is { Code: FailureDiagnostics.Codes.AgentConnectionFailed } connectFailure &&
-                !ShouldRetryAutoAgentConnection(connectFailure, _agentAutoConnectFailureAtUtc, DateTimeOffset.UtcNow))
-            {
-                return null;
-            }
+            return null;
         }
 
         _ = Interlocked.Increment(ref _agentAutoConnectAttemptSequence);
@@ -2088,9 +2084,17 @@ public sealed partial class AutomationController
         return connectClient;
     }
 
+    /// <summary>The time until which the passive connection does not wait for the pipe again, in UTC ticks.</summary>
+    private long _passiveConnectPausedUntilUtcTicks;
+
     /// <summary>Each kind of failure of the pipe connection gets its own text, and the cause is kept.</summary>
     private AgentClient? RecordPassiveConnectFailure(Exception exception)
     {
+        if (exception is TimeoutException or OperationCanceledException)
+        {
+            Volatile.Write(ref _passiveConnectPausedUntilUtcTicks, DateTimeOffset.UtcNow.Add(PassiveConnectPause).UtcTicks);
+        }
+
         var (detail, retryable) = exception switch
         {
             TimeoutException or OperationCanceledException =>
@@ -2114,6 +2118,8 @@ public sealed partial class AutomationController
     }
 
     private static readonly TimeSpan PassiveAgentConnectTimeout = TimeSpan.FromSeconds(3);
+
+    private static readonly TimeSpan PassiveConnectPause = TimeSpan.FromSeconds(15);
 
     private async Task<AgentClient> EnsureAgentConnectedAsync(CancellationToken cancellationToken)
     {
