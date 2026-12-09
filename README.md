@@ -1,5 +1,12 @@
 # WPF Tools MCP
 
+[![CI](https://github.com/mkdevforge/wpf-tools-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mkdevforge/wpf-tools-mcp/actions/workflows/ci.yml?query=branch%3Amain)
+[![NuGet](https://img.shields.io/nuget/vpre/MkDevForge.WpfToolsMcp?logo=nuget&label=NuGet)](https://www.nuget.org/packages/MkDevForge.WpfToolsMcp)
+[![NuGet downloads](https://img.shields.io/nuget/dt/MkDevForge.WpfToolsMcp?logo=nuget&label=downloads)](https://www.nuget.org/packages/MkDevForge.WpfToolsMcp)
+[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet)](https://dotnet.microsoft.com/download/dotnet/10.0)
+[![Windows](https://img.shields.io/badge/platform-Windows-0078D6)](https://github.com/mkdevforge/wpf-tools-mcp#install)
+[![License: MIT](https://img.shields.io/github/license/mkdevforge/wpf-tools-mcp)](https://github.com/mkdevforge/wpf-tools-mcp/blob/main/LICENSE)
+
 WPF Tools MCP lets an MCP client inspect and operate a running WPF app. UI
 Automation handles windows and controls from outside the process. Windows APIs
 capture screenshots and send physical input. An injected agent reads WPF details
@@ -18,7 +25,7 @@ Runtime, which the .NET 10 SDK includes. The injected agent supports
 x86 and x64 WPF apps running on .NET 8 or newer.
 
 There are two ways to run the tool. Published versions are previews, so both need
-`--prerelease`. See the [changelog](CHANGELOG.md) for release notes.
+`--prerelease`. See the [changelog](https://github.com/mkdevforge/wpf-tools-mcp/blob/main/CHANGELOG.md) for release notes.
 
 ### With `dnx` (recommended)
 
@@ -115,9 +122,9 @@ dotnet dnx MkDevForge.WpfToolsMcp --prerelease --yes vm setup --hyper-v-vm "<VM 
 
 For any other VM or Windows machine, use `--computer-name <address>` instead of
 `--hyper-v-vm`. This needs the OpenSSH client. Both need PowerShell 7.3 or later.
-See the [VM guide](docs/vm-setup-guide.md) for full requirements and a prompt that
+See the [VM guide](https://github.com/mkdevforge/wpf-tools-mcp/blob/main/docs/vm-setup-guide.md) for full requirements and a prompt that
 lets your coding agent prepare the VM for your app, or
-[remote server](docs/remote-server.md) for the HTTP transport options.
+[remote server](https://github.com/mkdevforge/wpf-tools-mcp/blob/main/docs/remote-server.md) for the HTTP transport options.
 
 ## Run a session
 
@@ -184,7 +191,7 @@ For repeated WPF elements, pass their IDs to
 dotted `propertyPaths` with `get_data_context` when you need only a few nested
 values.
 
-See the [tool guide](docs/tool-guide.md) for full tool behavior.
+See the [tool guide](https://github.com/mkdevforge/wpf-tools-mcp/blob/main/docs/tool-guide.md) for full tool behavior.
 
 ## WPF and UI Automation
 
@@ -365,11 +372,11 @@ dotnet pack src/WpfToolsMcp.Tool/WpfToolsMcp.Tool.csproj -c Release -o artifacts
 | `scripts/vm` | scripts that set up, check, and reset QA machines |
 | `references/snoopwpf` | pinned Snoop submodule |
 
-Read [architecture](docs/architecture.md) for process boundaries, routing, and
-cleanup. Design decisions live under [`docs/decisions`](docs/decisions/).
+Read [architecture](https://github.com/mkdevforge/wpf-tools-mcp/blob/main/docs/architecture.md) for process boundaries, routing, and
+cleanup. Design decisions live under [`docs/decisions`](https://github.com/mkdevforge/wpf-tools-mcp/tree/main/docs/decisions/).
 
 ## License
 
 Project code uses the MIT license. The packaged agent includes Snoop components
 under the Microsoft Public License. See
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+[`THIRD_PARTY_NOTICES.md`](https://github.com/mkdevforge/wpf-tools-mcp/blob/main/THIRD_PARTY_NOTICES.md).
