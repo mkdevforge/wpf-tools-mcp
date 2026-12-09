@@ -7,6 +7,8 @@ affect packaging, CI, licensing, or compatibility.
 
 ## [Unreleased]
 
+## [0.1.0-preview.34] - 2026-12-10
+
 - Fixed `vm setup` and `vm check` on a Hyper-V VM. Since preview.32, both failed
   every time with "You cannot call a method on a null-valued expression",
   because the check treated a free VM as busy. `vm setup` then also kept the old
@@ -482,7 +484,8 @@ in preview.33.
 - Restored snapshot tests in CI and fixed package publication to select each
   `.nupkg` file explicitly.
 
-[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.33...HEAD
+[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.34...HEAD
+[0.1.0-preview.34]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.33...v0.1.0-preview.34
 [0.1.0-preview.33]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.32...v0.1.0-preview.33
 [0.1.0-preview.32]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.31...v0.1.0-preview.32
 [0.1.0-preview.31]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.30...v0.1.0-preview.31
