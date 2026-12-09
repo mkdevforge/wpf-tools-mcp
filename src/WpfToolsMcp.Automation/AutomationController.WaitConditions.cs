@@ -192,7 +192,6 @@ public sealed partial class AutomationController
         }
     }
 
-    /// <summary>The first connection can take some seconds. It must not use the time for the condition.</summary>
     /// <summary>
     /// Waits until no element that matches is visible, for example until a progress indicator closes. An
     /// element that does not exist is not visible, and neither is an element of a window that closed.
@@ -432,6 +431,7 @@ public sealed partial class AutomationController
             new(element.Type, element.AutomationId, element.Name, element.XPath, element.Bounds, IsEnabled: null, IsOffscreen: false);
     }
 
+    /// <summary>The first connection can take some seconds. It must not use the time for the condition.</summary>
     private async Task ConnectAgentBeforeWaitAsync(
         WaitForRequest request,
         CancellationToken cancellationToken,
