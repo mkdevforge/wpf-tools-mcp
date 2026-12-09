@@ -512,7 +512,7 @@ internal static partial class WpfVisualTreeInspector
                 default:
                     // The number shows a change to another object of the same type.
                     comparisonValue = TruncateObservationText(
-                        $"{value} #{RuntimeHelpers.GetHashCode(value):x}",
+                        type.IsValueType ? $"{value}" : $"{value} #{RuntimeHelpers.GetHashCode(value):x}",
                         maxLength,
                         out truncated);
                     scalar = JsonValue.Create((string)comparisonValue);

@@ -1176,13 +1176,17 @@ public sealed partial class AutomationController
             var normalizedPropertyNames = NormalizeDistinctBatchValues(propertyNames, nameof(propertyNames));
             var appliedMaxElements = Math.Clamp(maxElements, 1, ComputedPropertiesBatchLimits.MaxElements);
             var selectedPublicElementIds = publicElementIds.Take(appliedMaxElements).ToArray();
-            var handles = selectedPublicElementIds.Select(RequireHandle).ToArray();
-            if (handles.Any(handle => handle.Backend != InspectionBackend.Wpf))
+            for (var i = 0; i < selectedPublicElementIds.Length; i++)
             {
-                throw new InvalidOperationException(
-                    "get_computed_properties_batch requires WPF element IDs from find_elements or resolve_element.");
+                var id = selectedPublicElementIds[i];
+                var source = RequireHandle(id);
+                if (source.Backend != InspectionBackend.Wpf)
+                {
+                    selectedPublicElementIds[i] = await GetWpfElementIdAsync(id, source, cancellationToken).ConfigureAwait(false);
+                }
             }
 
+            var handles = selectedPublicElementIds.Select(RequireHandle).ToArray();
             var effectiveWindowHandle = handles[0].WindowHandle;
             if (handles.Any(handle => handle.WindowHandle != effectiveWindowHandle))
             {

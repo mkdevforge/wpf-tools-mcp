@@ -864,16 +864,13 @@ function Connect-QaShare([string] $Address, [string] $ShareName, [string] $Accou
 # ---------------------------------------------------------------------------
 # MCP server checks
 
-# Returns the encrypted token file of a Hyper-V VM. Version 0.1.0-preview.30 saved
-# the token as plain text.
+# Returns the token file of a Hyper-V VM. Version 0.1.0-preview.30 saved the token
+# as plain text. Only setup replaces it, because other commands can run in parallel.
 function Get-QaHyperVTokenPath([string] $VmName) {
     $stateDir = Get-QaVmStateDirectory $VmName
     $path = Join-Path $stateDir 'http-token.xml'
     $plainPath = Join-Path $stateDir 'http-token.txt'
-    if (Test-Path -LiteralPath $plainPath) {
-        Save-QaAccessToken $path (Get-Content -LiteralPath $plainPath -Raw).Trim()
-        Remove-Item -LiteralPath $plainPath
-    }
+    if ((Test-Path -LiteralPath $plainPath) -and -not (Test-Path -LiteralPath $path)) { return $plainPath }
     return $path
 }
 

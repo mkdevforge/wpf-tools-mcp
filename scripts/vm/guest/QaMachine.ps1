@@ -280,6 +280,20 @@ public static class WpfQaLogon
 '@
 }
 
+# Saves at the first setup if automatic logon was already on for the user.
+# Uninstall-Server.ps1 then keeps it. An installed server without the value
+# comes from a version that did not save it.
+function Save-QaAutoLogonState {
+    param([Parameter(Mandatory)] [string] $UserName)
+
+    $settings = 'HKLM:\SOFTWARE\WpfToolsMcp'
+    if ($null -ne (Get-ItemProperty -Path $settings -ErrorAction SilentlyContinue).AutoLogonExisted) { return }
+    $logon = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+    $existed = $logon.AutoAdminLogon -eq '1' -and $logon.DefaultUserName -eq $UserName -and
+        -not (Test-Path -LiteralPath (Join-Path $env:ProgramData 'WpfToolsMcp\server'))
+    Set-RegistryValue $settings 'AutoLogonExisted' ([int]$existed)
+}
+
 # Logs the given user on automatically at every start. The password is stored
 # as an LSA secret, not as plain text in the registry.
 function Enable-QaAutoLogon {
@@ -295,18 +309,7 @@ function Enable-QaAutoLogon {
         throw "The password for $Domain\$UserName is not correct."
     }
 
-    # Uninstall-Server.ps1 keeps an automatic logon that was there before the first setup.
     $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
-    $logon = Get-ItemProperty -LiteralPath $winlogon
-    if ($logon.AutoAdminLogon -eq '1' -and $logon.DefaultUserName -eq $UserName -and
-        -not (Test-Path -LiteralPath (Join-Path $env:ProgramData 'WpfToolsMcp\server')) -and
-        -not (Get-ItemProperty -Path 'HKLM:\SOFTWARE\WpfToolsMcp' -ErrorAction SilentlyContinue).AutoLogonAdded) {
-        Set-RegistryValue 'HKLM:\SOFTWARE\WpfToolsMcp' 'AutoLogonExisted' 1
-    }
-    else {
-        Set-RegistryValue 'HKLM:\SOFTWARE\WpfToolsMcp' 'AutoLogonAdded' 1
-    }
-
     [WpfQaLogon]::StoreDefaultPassword($plain)
 
     Set-RegistryValue $winlogon 'AutoAdminLogon' '1' 'String'

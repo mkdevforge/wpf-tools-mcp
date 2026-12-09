@@ -13,10 +13,11 @@ internal static class UnknownArgumentFilter
         next => (context, cancellationToken) =>
         {
             if (context.MatchedPrimitive is McpServerTool tool &&
-                context.Params?.Arguments is { Count: > 0 } arguments &&
-                tool.ProtocolTool.InputSchema.TryGetProperty("properties", out var properties))
+                context.Params?.Arguments is { Count: > 0 } arguments)
             {
-                var known = properties.EnumerateObject().Select(property => property.Name).ToHashSet(StringComparer.Ordinal);
+                var known = tool.ProtocolTool.InputSchema.TryGetProperty("properties", out var properties)
+                    ? properties.EnumerateObject().Select(property => property.Name).ToHashSet(StringComparer.Ordinal)
+                    : [];
                 var unknown = arguments.Keys.Where(name => !known.Contains(name)).ToArray();
                 if (unknown.Length > 0)
                 {

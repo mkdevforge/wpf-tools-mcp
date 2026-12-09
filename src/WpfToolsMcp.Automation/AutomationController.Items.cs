@@ -70,6 +70,13 @@ public sealed partial class AutomationController
             {
                 var items = new List<ListedItem>();
                 string? truncatedReason = null;
+                for (var waitedMs = 0;
+                     opened && waitedMs < Math.Min(timeoutMs, ItemLoadWaitMs) && !EnumerateContainerItems(container, controlWalker).Any();
+                     waitedMs += 100)
+                {
+                    await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+                }
+
                 foreach (var item in EnumerateContainerItems(container, controlWalker))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -202,9 +209,8 @@ public sealed partial class AutomationController
             }
 
             RealizeVirtualItem(item);
-            var parts = GetItemTextParts(item, rawWalker);
-            texts.Add(GetItemText(item, parts));
-            string?[] names = [texts[^1], parts.FirstOrDefault(), GetName(item)];
+            var names = GetItemLabels(item);
+            texts.Add(names[0]);
             if (names.Contains(text, StringComparer.Ordinal))
             {
                 exact.Add(item);
@@ -286,15 +292,48 @@ public sealed partial class AutomationController
         return text.Length <= MaxItemTextLength ? text : text[..MaxItemTextLength];
     }
 
-    private static string[] GetItemTextParts(AutomationElement item, ITreeWalker rawWalker) =>
-        EnumerateSelfAndDescendantsDepthFirst(item, rawWalker)
-            .Skip(1)
-            .Where(element => element.Properties.ControlType.ValueOrDefault == ControlType.Text)
+    /// <summary>The texts that select_item accepts for an item. The first is the text of list_items.</summary>
+    private static string[] GetItemLabels(AutomationElement item)
+    {
+        var parts = GetItemTextParts(item, item.Automation.TreeWalkerFactory.GetRawViewWalker());
+        return [GetItemText(item, parts), parts.FirstOrDefault() ?? "", GetName(item) ?? ""];
+    }
+
+    private static string GetItemLabel(AutomationElement item) => GetItemLabels(item)[0];
+
+    /// <summary>The child items of a tree item, and the page of a tab, are not text of the item.</summary>
+    private static string[] GetItemTextParts(AutomationElement item, ITreeWalker rawWalker)
+    {
+        var maxParts = item.Properties.ControlType.ValueOrDefault == ControlType.TabItem ? 1 : 10;
+        return GetTextElements(item, rawWalker)
             .Select(element => GetName(element))
             .OfType<string>()
             .Where(name => name.Length > 0)
-            .Take(10)
+            .Take(maxParts)
             .ToArray();
+    }
+
+    private static IEnumerable<AutomationElement> GetTextElements(AutomationElement parent, ITreeWalker rawWalker)
+    {
+        foreach (var child in GetChildren(parent, rawWalker))
+        {
+            var type = child.Properties.ControlType.ValueOrDefault;
+            if (type == ControlType.TreeItem)
+            {
+                continue;
+            }
+
+            if (type == ControlType.Text)
+            {
+                yield return child;
+            }
+
+            foreach (var text in GetTextElements(child, rawWalker))
+            {
+                yield return text;
+            }
+        }
+    }
 
     private static bool IsItemSelected(AutomationElement item)
     {
@@ -313,42 +352,39 @@ public sealed partial class AutomationController
     {
         try
         {
-            if (container.ControlType != ControlType.ComboBox)
+            if (container.ControlType == ControlType.ComboBox &&
+                container.Patterns.ExpandCollapse.PatternOrDefault is { } expandCollapse &&
+                IsExpanded(expandCollapse))
             {
-                return;
+                TryCollapse(expandCollapse);
             }
         }
         catch (Exception)
         {
             // The selection can remove the control, for example when it closes a dialog.
-            return;
-        }
-
-        var expandCollapse = container.Patterns.ExpandCollapse.PatternOrDefault;
-        if (IsExpanded(expandCollapse))
-        {
-            TryCollapse(expandCollapse!);
         }
     }
 
     private static string[] GetItemNames(AutomationElement container, ITreeWalker controlWalker)
     {
         var all = EnumerateSelectableItems(container, controlWalker).ToArray();
-        return (TryFilterItemsToSelectionContainer(container, all) ?? all).Select(item => GetName(item) ?? "").ToArray();
+        return (TryFilterItemsToSelectionContainer(container, all) ?? all).Select(GetItemLabel).ToArray();
     }
 
-    private static InvalidOperationException CreateItemNotFoundException(string text, IReadOnlyList<string> texts) =>
-        CreateItemNotFoundException(text, index: null, texts.Count, texts, timedOut: false);
+    private static InvalidOperationException CreateItemNotFoundException(string text, IReadOnlyList<string> texts, bool isPartial = false) =>
+        CreateItemNotFoundException(text, index: null, isPartial ? null : texts.Count, texts, timedOut: false);
 
     internal static InvalidOperationException CreateItemNotFoundException(
         string? text,
         int? index,
-        int count,
+        int? count,
         IReadOnlyList<string> texts,
         bool timedOut)
     {
         var target = index is null ? $"No item has the text \"{text}\"." : $"No item has the index {index}.";
-        var scope = timedOut ? $"The search stopped at the timeout, after {count} items." : $"Number of items: {count}.";
+        var scope = timedOut ? $"The search stopped at the timeout, after {count} items."
+            : count is null ? "The search scrolled through the list, at most 50 pages."
+            : $"Number of items: {count}.";
 
         // The error text has a limit of 512 characters.
         const int maxListLength = 350;

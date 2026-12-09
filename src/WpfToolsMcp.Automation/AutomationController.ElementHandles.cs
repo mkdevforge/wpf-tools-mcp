@@ -448,34 +448,44 @@ public sealed partial class AutomationController
         return await client.CallAsync<ElementRef>("wpf/resolve_element", request, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Uses an element that is not visible only if no visible element matches.</summary>
+    /// <summary>
+    /// Ignores elements that are not visible if the locator is ambiguous with them. The usual case, one match
+    /// or none, needs one search, because wait_for repeats it.
+    /// </summary>
     private async Task<ElementRef> ResolveWpfElementRefPreferVisibleAsync(
         ElementLocator locator,
         long windowHandle,
         CancellationToken cancellationToken)
     {
+        InvalidOperationException ambiguity;
         try
         {
-            return await ResolveWpfElementRefAsync(
-                locator,
-                windowHandle,
-                visibleOnly: true,
-                includeOffViewport: true,
-                interactiveOnly: false,
-                interactiveMode: InteractiveMode.Heuristic,
-                cancellationToken).ConfigureAwait(false);
+            return await ResolveAsync(visibleOnly: false).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex) when (IsAutoWpfLocatorAmbiguous(ex))
+        {
+            ambiguity = ex;
+        }
+
+        try
+        {
+            return await ResolveAsync(visibleOnly: true).ConfigureAwait(false);
         }
         catch (InvalidOperationException ex) when (IsWaitableWpfNotFound(ex))
         {
-            return await ResolveWpfElementRefAsync(
+            // More than one element matches, and none of them is visible.
+            throw ambiguity;
+        }
+
+        Task<ElementRef> ResolveAsync(bool visibleOnly) =>
+            ResolveWpfElementRefAsync(
                 locator,
                 windowHandle,
-                visibleOnly: false,
+                visibleOnly,
                 includeOffViewport: true,
                 interactiveOnly: false,
                 interactiveMode: InteractiveMode.Heuristic,
-                cancellationToken).ConfigureAwait(false);
-        }
+                cancellationToken);
     }
 
     internal async Task<ElementRef> ResolveWpfElementRefDetailedAsync(
@@ -1143,7 +1153,7 @@ public sealed partial class AutomationController
                     Name: GetName(candidate.Element),
                     ClassName: GetClassName(candidate.Element),
                     Bounds: ToRect(candidate.Element.BoundingRectangle),
-                    XPath: candidate.XPath,
+                    XPath: ToUiaXPath(candidate.XPath),
                     Score: candidate.Score))
                 .ToArray();
             return new WpfUiaResolution(
@@ -1151,7 +1161,7 @@ public sealed partial class AutomationController
                 selected.XPath,
                 new UiaMappingDiagnostics(
                     Ambiguous: true,
-                    SelectedXPath: selected.XPath,
+                    SelectedXPath: ToUiaXPath(selected.XPath),
                     Candidates: mappingCandidates,
                     ReturnedCandidates: mappingCandidates.Length,
                     TotalCandidates: ties.Length,

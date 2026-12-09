@@ -179,7 +179,7 @@ If you used `--listen Loopback`, point the client at `http://127.0.0.1:5765/mcp`
   wpf-tools-mcp vm remove --name my-vm
   ```
 
-  This removes the server, its settings, and the automatic logon from the machine, and the saved password and token from your computer. The VM itself stays, and so do `C:\WpfQa`, the .NET runtimes, and the power and lock settings, and OpenSSH Server. If the machine no longer exists, add `--local-only`.
+  This removes the server, its settings, and the automatic logon from the machine, and the saved password and token from your computer. The VM itself stays, and so do `C:\WpfQa`, the .NET runtimes, the power and lock settings, and OpenSSH Server. An automatic logon that was on before the first setup stays too. If the machine no longer exists, add `--local-only`.
 
 ### Network security
 

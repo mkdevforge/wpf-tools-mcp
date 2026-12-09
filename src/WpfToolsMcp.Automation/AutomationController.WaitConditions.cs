@@ -191,9 +191,12 @@ public sealed partial class AutomationController
     }
 
     /// <summary>The first connection can take some seconds. It must not use the time for the condition.</summary>
-    private async Task ConnectAgentBeforeWaitAsync(WaitForRequest request, CancellationToken cancellationToken)
+    private async Task ConnectAgentBeforeWaitAsync(
+        WaitForRequest request,
+        CancellationToken cancellationToken,
+        bool needsAgent = false)
     {
-        if (request.Locator is null || request.Backend == InspectionBackend.Uia || IsAgentConnected)
+        if (request.Locator is null && !needsAgent || request.Backend == InspectionBackend.Uia || IsAgentConnected)
         {
             return;
         }
@@ -339,6 +342,7 @@ public sealed partial class AutomationController
             MinWaitPollIntervalMs,
             MaxWaitPollIntervalMs);
         var stateName = GetConditionStateName(condition.Kind);
+        await ConnectAgentBeforeWaitAsync(request, cancellationToken, needsAgent: true).ConfigureAwait(false);
         var start = Stopwatch.GetTimestamp();
         using var deadlineCts = timeoutMs > 0
             ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
@@ -461,20 +465,6 @@ public sealed partial class AutomationController
                 await Task.Delay(
                     Math.Min(pollIntervalMs, remainingMs),
                     waitCancellationToken).ConfigureAwait(false);
-            }
-
-            if (timeoutMs > 0 && GetElapsedMilliseconds(start) >= timeoutMs)
-            {
-                return CreateStructuredTimeoutResponse(
-                    request,
-                    stateName,
-                    WaitBackend.Wpf,
-                    timeoutMs,
-                    start,
-                    attempts,
-                    lastObservation,
-                    lastObservedValue,
-                    failureReason);
             }
 
             lastObservation = ToWpfWaitObservation(observation.Started.Element, windowHandle);
@@ -721,12 +711,6 @@ public sealed partial class AutomationController
         if (!string.IsNullOrWhiteSpace(request.ElementId))
         {
             var handle = RequireHandle(request.ElementId.Trim());
-            if (handle.Backend != InspectionBackend.Wpf)
-            {
-                throw new ArgumentException(
-                    "wait_backend_unsupported: dependency-property and DataContext conditions require a WPF elementId.");
-            }
-
             if (request.WindowHandle is long requestedHandle && requestedHandle != handle.WindowHandle)
             {
                 throw new ArgumentException("windowHandle does not match the elementId window.");

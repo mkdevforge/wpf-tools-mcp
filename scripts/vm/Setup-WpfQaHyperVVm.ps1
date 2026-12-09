@@ -118,7 +118,13 @@ try {
     # Send the files from the tool folder. A copy on this computer can make an
     # antivirus program quarantine the injector.
     Write-Step 'Installing the MCP server in the VM'
-    $tokenPath = Get-QaHyperVTokenPath $Name
+    $tokenPath = Join-Path $stateDir 'http-token.xml'
+    $plainTokenPath = Join-Path $stateDir 'http-token.txt'
+    if (Test-Path -LiteralPath $plainTokenPath) {
+        $plainToken = "$(Get-Content -LiteralPath $plainTokenPath -Raw)".Trim()
+        if ($plainToken -and -not (Test-Path -LiteralPath $tokenPath)) { Save-QaAccessToken $tokenPath $plainToken }
+        Remove-Item -LiteralPath $plainTokenPath
+    }
     if (-not (Test-Path -LiteralPath $tokenPath)) {
         $bytes = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
         $token = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')

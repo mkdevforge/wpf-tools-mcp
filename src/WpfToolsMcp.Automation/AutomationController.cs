@@ -2584,7 +2584,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             cancellationToken,
             focusWindow: false).ConfigureAwait(false);
 
-        var point = GetUiaHitPoint(automation, element, GetClickPoint(element), "click_element");
+        var point = GetUiaHitPoint(automation, window, element, GetClickPoint(element), "click_element");
         switch (request.ClickType)
         {
             case ClickType.Single:
@@ -3997,6 +3997,10 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         var hasItemLocator = request.ItemLocator is not null;
         var hasText = !string.IsNullOrWhiteSpace(request.Text);
         var hasIndex = request.Index is not null;
+        if (request.Index < 0)
+        {
+            throw new ArgumentException("index must be 0 or more.");
+        }
 
         if (hasItemElementId && (hasItemLocator || hasText || hasIndex))
         {
@@ -4164,15 +4168,6 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             return new SelectItemResponse(true, "comboBoxSelect", effects.ToContract()) { SelectedText = selectedText };
         }
 
-        var allItems = EnumerateSelectableItems(container, controlWalker).ToArray();
-        if (allItems.Length == 0)
-        {
-            throw new InvalidOperationException(
-                $"item_not_found: No selectable items found under locator (ControlType={container.ControlType}, AutomationId={GetAutomationId(container)}, Name={GetName(container)}).");
-        }
-
-        var preferredItems = TryFilterItemsToSelectionContainer(container, allItems);
-
         AutomationElement? selectedItem = null;
         if (hasIndex)
         {
@@ -4198,6 +4193,15 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         }
         else
         {
+            var allItems = EnumerateSelectableItems(container, controlWalker).ToArray();
+            if (allItems.Length == 0)
+            {
+                throw new InvalidOperationException(
+                    $"item_not_found: No selectable items found under locator (ControlType={container.ControlType}, AutomationId={GetAutomationId(container)}, Name={GetName(container)}).");
+            }
+
+            var preferredItems = TryFilterItemsToSelectionContainer(container, allItems);
+
             var text = request.Text!;
             if (preferredItems is not null && preferredItems.Length > 0)
             {
@@ -4956,7 +4960,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                         cancellationToken);
                 }
 
-                start = GetUiaHitPoint(automation, source, GetDragPoint(source), "drag");
+                start = GetUiaHitPoint(automation, window, source, GetDragPoint(source), "drag");
             }
             else
             {
@@ -5005,7 +5009,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     cancellationToken);
             }
 
-            start = GetUiaHitPoint(automation, source, GetDragPoint(source), "drag");
+            start = GetUiaHitPoint(automation, window, source, GetDragPoint(source), "drag");
         }
 
         Point end;
@@ -8052,9 +8056,17 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         string text,
         out int matches)
     {
-        var sameText = items.Where(item => string.Equals(GetName(item), text, StringComparison.OrdinalIgnoreCase)).ToArray();
-        var exact = sameText.Where(item => string.Equals(GetName(item), text, StringComparison.Ordinal)).ToArray();
-        var found = exact.Length > 0 ? exact : sameText;
+        var found = items.Where(item => string.Equals(GetName(item), text, StringComparison.Ordinal)).ToArray();
+        if (found.Length == 0)
+        {
+            var labels = items.Select(item => (Item: item, Labels: GetItemLabels(item))).ToArray();
+            found = labels.Where(item => item.Labels.Contains(text, StringComparer.Ordinal)).Select(item => item.Item).ToArray();
+            if (found.Length == 0)
+            {
+                found = labels.Where(item => item.Labels.Contains(text, StringComparer.OrdinalIgnoreCase)).Select(item => item.Item).ToArray();
+            }
+        }
+
         matches = found.Length;
         return found.FirstOrDefault();
     }
@@ -8121,7 +8133,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             var allItems = EnumerateSelectableItems(container, walker).ToArray();
 
             var preferredItems = TryFilterItemsToSelectionContainer(container, allItems);
-            names.AddRange((preferredItems ?? allItems).Select(item => GetName(item) ?? "").Except(names).ToArray());
+            names.AddRange((preferredItems ?? allItems).Select(GetItemLabel).Except(names).ToArray());
 
             if (preferredItems is not null && preferredItems.Length > 0)
             {
@@ -8176,7 +8188,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             lastPercent = afterPercent;
         }
 
-        throw CreateItemNotFoundException(text, names);
+        throw CreateItemNotFoundException(text, names, isPartial: true);
     }
 
     private static double? TryGetScrollPercent(IScrollPattern scrollPattern, bool vertical)

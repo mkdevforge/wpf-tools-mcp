@@ -52,18 +52,18 @@ internal static partial class WpfVisualTreeInspector
             center ??= (screen, hit);
         }
 
-        if (center is not { } missed)
+        if (center is not { Hit: { } centerHit } missed)
         {
             throw AgentToolError.InvalidOperation(
-                "wpf_element_has_no_bounds",
-                $"wpf_element_has_no_bounds: the WPF type '{element.GetType().Name}' has no size.");
+                "element_offscreen",
+                $"element_offscreen: no part of the {element.GetType().Name}{DescribeLabel(element)} is in the visible area of its window.");
         }
 
         // An element without a background does not take the mouse. Its parent does, and nothing is in the way.
-        var isCovered = missed.Hit is not null && !IsSameOrAncestor(missed.Hit, target);
+        var isCovered = !IsSameOrAncestor(centerHit, target);
         return new GetWpfHitPointResponse((int)missed.Screen.X, (int)missed.Screen.Y, source.Handle.ToInt64())
         {
-            CoveredBy = isCovered ? missed.Hit!.GetType().Name + DescribeLabel(missed.Hit) : null
+            CoveredBy = isCovered ? centerHit.GetType().Name + DescribeLabel(centerHit) : null
         };
     }
 
@@ -71,7 +71,17 @@ internal static partial class WpfVisualTreeInspector
     {
         var toRoot = ReferenceEquals(target, root) ? Transform.Identity : target.TransformToAncestor(root);
         var area = new WpfRect(target.RenderSize);
-        if (area is { Width: > 0, Height: > 0 } && toRoot.TryTransform(new WpfPoint(area.Width / 2, area.Height / 2), out var center))
+
+        // A drawing can be outside the layout size of its element.
+        var drawn = VisualTreeHelper.GetDescendantBounds(target);
+        var bounds = toRoot.TransformBounds(drawn.IsEmpty ? area : WpfRect.Union(area, drawn));
+        bounds.Intersect(GetClipBounds(target, root));
+        if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            yield break;
+        }
+
+        if (area is { Width: > 0, Height: > 0 } && toRoot.TryTransform(new WpfPoint(area.Width / 2, area.Height / 2), out var center) && bounds.Contains(center))
         {
             yield return center;
         }
@@ -83,20 +93,11 @@ internal static partial class WpfVisualTreeInspector
             foreach (var fraction in new[] { 0.5, 0.25, 0.75, 0.1, 0.9 })
             {
                 line.GetPointAtFractionLength(fraction, out var point, out _);
-                if (toRoot.TryTransform(point, out var transformed))
+                if (toRoot.TryTransform(point, out var transformed) && bounds.Contains(transformed))
                 {
                     yield return transformed;
                 }
             }
-        }
-
-        // A drawing can be outside the layout size of its element.
-        var drawn = VisualTreeHelper.GetDescendantBounds(target);
-        var bounds = toRoot.TransformBounds(drawn.IsEmpty ? area : WpfRect.Union(area, drawn));
-        bounds.Intersect(new WpfRect(root.RenderSize));
-        if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0)
-        {
-            yield break;
         }
 
         var middle = new WpfPoint(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
@@ -112,6 +113,21 @@ internal static partial class WpfVisualTreeInspector
         {
             yield return point;
         }
+    }
+
+    /// <summary>The part of the window in which the ancestors of an element, such as a scroll area, show it.</summary>
+    private static WpfRect GetClipBounds(UIElement target, UIElement root)
+    {
+        var visible = new WpfRect(root.RenderSize);
+        for (DependencyObject? current = target; current is Visual visual; current = VisualTreeHelper.GetParent(current))
+        {
+            if (VisualTreeHelper.GetClip(visual) is { } clip)
+            {
+                visible.Intersect(ReferenceEquals(visual, root) ? clip.Bounds : visual.TransformToAncestor(root).TransformBounds(clip.Bounds));
+            }
+        }
+
+        return visible;
     }
 
     /// <summary>InputHitTest skips disabled elements, but a disabled element can show a tooltip.</summary>

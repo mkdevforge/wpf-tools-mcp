@@ -34,7 +34,7 @@ $source = if ($ArgumentsFile) { '--arguments-file' } else { '--arguments' }
 if ($ArgumentsFile) { $Arguments = Get-Content -LiteralPath $ArgumentsFile -Raw }
 elseif (-not $Arguments) { $Arguments = '{}' }
 try { $values = $Arguments | ConvertFrom-Json -AsHashtable -Depth 100 }
-catch { throw "$source is not JSON: $($_.Exception.Message) In PowerShell 7, put the JSON in single quotes and do not escape the double quotes." }
+catch { throw "$source is not JSON: $($_.Exception.Message)$(if (-not $ArgumentsFile) { ' In PowerShell 7, put the JSON in single quotes and do not escape the double quotes.' })" }
 if ($values -isnot [hashtable]) { throw "$source must be a JSON object." }
 
 $server = Open-QaServer (Read-QaMachineInfo $VmName) $ServerDirectory

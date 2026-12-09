@@ -102,8 +102,29 @@ public sealed class PopupAndPointerTests
     }
 
     [Test]
-    public async Task Escape_closes_a_menu_that_the_application_opened()
+    public async Task Items_with_a_template_have_the_text_on_the_screen()
     {
+        _ = await Call<SelectItemResponse>("select_item", new() { ["locator"] = Id("Orders"), ["text"] = "Second order" });
+        var items = await Call<ListItemsResponse>("list_items", new() { ["locator"] = Id("Orders") });
+        Assert.That(items.Items, Is.EqualTo(new ListedItem[] { new(0, "First order", false), new(1, "Second order", true) }));
+        Assert.That(await CallError("select_item", new() { ["locator"] = Id("Orders"), ["text"] = "Third" }), Does.StartWith("item_not_found:").And.Contain("\"Second order\""));
+    }
+
+    [Test]
+    public async Task The_mouse_does_not_go_to_a_clipped_element()
+    {
+        Assert.That(await CallError("hover", new() { ["locator"] = Id("ClippedButton") }), Does.StartWith("element_offscreen"));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Escape_closes_a_menu_that_the_application_opened(bool otherControlHasFocus)
+    {
+        if (otherControlHasFocus)
+        {
+            _ = await Call<JsonObject>("send_keys", new() { ["locator"] = Id("HoverTarget"), ["sequence"] = new[] { new { key = "Tab" } } });
+        }
+
         var click = await Call<ClickElementResponse>("click_element", new() { ["locator"] = Id("ContextButton") });
         Assert.That(click.Effects!.Semantic, Is.True);
         await WaitForText("ContextStatus", "open");

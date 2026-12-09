@@ -26,12 +26,16 @@ public sealed partial class AutomationController
             return GetRectCenterPoint(bounds);
         }
 
-        var hit = await client.CallAsync<GetWpfHitPointResponse>(
-            AgentProtocolCapabilities.GetHitPoint,
-            string.IsNullOrWhiteSpace(handle.WpfAgentElementId)
-                ? new GetWpfHitPointRequest(handle.WindowHandle, XPath: handle.XPath)
-                : new GetWpfHitPointRequest(handle.WindowHandle, ElementId: handle.WpfAgentElementId),
-            cancellationToken).ConfigureAwait(false);
+        GetWpfHitPointResponse hit;
+        try
+        {
+            hit = await GetHitPointAsync(string.IsNullOrWhiteSpace(handle.WpfAgentElementId)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsWpfAgentStaleOrNotFound(ex))
+        {
+            hit = await GetHitPointAsync(useXPath: true).ConfigureAwait(false);
+        }
+
         var point = new Point(hit.X, hit.Y);
         if (hit.CoveredBy is not null)
         {
@@ -39,21 +43,36 @@ public sealed partial class AutomationController
         }
 
         var windowAtPoint = WindowFromPoint(new NativeMousePoint(point.X, point.Y));
-        if (windowAtPoint != IntPtr.Zero && GetAncestor(windowAtPoint, GetAncestorRoot) != new IntPtr(hit.WindowHandle))
+        if (windowAtPoint == IntPtr.Zero || GetAncestor(windowAtPoint, GetAncestorRoot) != new IntPtr(hit.WindowHandle))
         {
             throw CreateCoveredException(operation, point, "another window or an open popup");
         }
 
         return point;
+
+        Task<GetWpfHitPointResponse> GetHitPointAsync(bool useXPath) =>
+            client.CallAsync<GetWpfHitPointResponse>(
+                AgentProtocolCapabilities.GetHitPoint,
+                useXPath
+                    ? new GetWpfHitPointRequest(handle.WindowHandle, XPath: handle.XPath)
+                    : new GetWpfHitPointRequest(handle.WindowHandle, ElementId: handle.WpfAgentElementId),
+                cancellationToken);
     }
 
     /// <param name="defaultPoint">The point for an element that UI Automation cannot find by its place.</param>
     private static Point GetUiaHitPoint(
         FlaUI.Core.AutomationBase automation,
+        Window window,
         AutomationElement element,
         Point defaultPoint,
         string operation)
     {
+        // UI Automation gives no element for a window that runs as administrator.
+        if (!IsWindowAt(window, defaultPoint))
+        {
+            throw CreateCoveredException(operation, defaultPoint, "another window");
+        }
+
         var rawWalker = automation.TreeWalkerFactory.GetRawViewWalker();
         var hit = TryGetElementAt(automation, defaultPoint);
         if (hit is null || IsSameOrAncestorUia(element, hit, rawWalker))
@@ -62,14 +81,15 @@ public sealed partial class AutomationController
         }
 
         var bounds = element.BoundingRectangle;
-        for (var row = 0; row < UiaHitPointGridSize; row++)
+        for (var row = 0; bounds is { Width: > 0, Height: > 0 } && row < UiaHitPointGridSize; row++)
         {
             for (var column = 0; column < UiaHitPointGridSize; column++)
             {
                 var point = new Point(
                     bounds.Left + bounds.Width * (2 * column + 1) / (2 * UiaHitPointGridSize),
                     bounds.Top + bounds.Height * (2 * row + 1) / (2 * UiaHitPointGridSize));
-                if (TryGetElementAt(automation, point) is { } candidate && IsSameOrAncestorUia(element, candidate, rawWalker))
+                if (IsWindowAt(window, point) &&
+                    TryGetElementAt(automation, point) is { } candidate && IsSameOrAncestorUia(element, candidate, rawWalker))
                 {
                     return point;
                 }
@@ -80,6 +100,16 @@ public sealed partial class AutomationController
         return IsSameOrAncestorUia(hit, element, rawWalker)
             ? defaultPoint
             : throw CreateCoveredException(operation, defaultPoint, $"{GetXPathLabel(hit)} \"{GetAutomationId(hit) ?? GetName(hit)}\"");
+    }
+
+    /// <summary>True if the mouse reaches the window, or a popup or owned window of it, at the point.</summary>
+    private static bool IsWindowAt(Window window, Point point)
+    {
+        var target = WindowFromPoint(new NativeMousePoint(point.X, point.Y));
+        var root = target == IntPtr.Zero ? IntPtr.Zero : GetAncestor(target, GetAncestorRoot);
+        var handle = window.Properties.NativeWindowHandle.Value;
+        return root != IntPtr.Zero &&
+               (GetRootOwnerWindow(root) == GetRootOwnerWindow(handle) || IsPopup(root) && IsWindowOfPopup(handle, root));
     }
 
     private static AutomationElement? TryGetElementAt(FlaUI.Core.AutomationBase automation, Point point)
@@ -96,12 +126,19 @@ public sealed partial class AutomationController
 
     private static bool IsSameOrAncestorUia(AutomationElement ancestor, AutomationElement element, ITreeWalker rawWalker)
     {
-        for (AutomationElement? current = element; current is not null; current = rawWalker.GetParent(current))
+        try
         {
-            if (AreSameElement(ancestor, current))
+            for (AutomationElement? current = element; current is not null; current = rawWalker.GetParent(current))
             {
-                return true;
+                if (AreSameElement(ancestor, current))
+                {
+                    return true;
+                }
             }
+        }
+        catch (COMException)
+        {
+            // The element at the point is gone, for example a tooltip.
         }
 
         return false;

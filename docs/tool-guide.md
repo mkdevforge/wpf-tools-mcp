@@ -143,8 +143,12 @@ when one field is not unique:
 Strict resolution is the default. An ambiguous result includes bounded
 candidates instead of choosing one. `index` is zero-based for match selection.
 XPath child indexes are one-based, as in `/Window/Grid/Button[2]`. They count
-hidden siblings too. A locator also finds an element in an open menu, drop-down
-list, or tooltip of the window.
+hidden siblings too.
+
+`click_element`, `invoke`, `hover`, `mouse_wheel`, `select_item`, `list_items`,
+`resolve_element`, and `get_element_properties` also search open menus, drop-down
+lists, and tooltips of the window. For other tools, use the `elementId`, or the
+popup handle from `list_windows`.
 
 `resolve_element` returns a reusable `elementId`. This avoids repeating a tree
 scan and preserves the resolved UIA or WPF backend. An element ID is not a
@@ -208,8 +212,7 @@ report the effects that occurred.
 After an action, verify a concrete postcondition. Useful choices are:
 
 - `wait_for` for visibility, enabled state, text, focus, window state, bounds,
-  or a structured combination of conditions. A check that starts before the
-  timeout counts, even if it ends later
+  or a structured combination of conditions
 - `get_element_properties` or a focused WPF diagnostic
 - `take_screenshot` for rendered output
 - `find_elements` when an action creates or removes controls. With

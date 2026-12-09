@@ -1,4 +1,5 @@
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
 using WpfToolsMcp.Contracts;
 
 namespace WpfToolsMcp.Automation;
@@ -308,8 +309,11 @@ public sealed partial class AutomationController
             throw new InvalidOperationException("focused_element_unavailable: unable to read the currently focused element.", ex);
         }
 
-        // Without a focused control, the window gets the keys, for example for its shortcuts.
-        if (AreSameElement(window, element))
+        // Without a focused control, the window gets the keys, for example for its shortcuts. An open menu
+        // gets them first, as on a real desktop.
+        if (AreSameElement(window, element) ||
+            element.Properties.ControlType.ValueOrDefault is not (ControlType.Menu or ControlType.MenuItem) &&
+            IsElementWithinWindow(window, element, rawWalker))
         {
             element = TryFocusOpenMenu(window, automation) ?? element;
         }

@@ -60,8 +60,7 @@ public sealed partial class AutomationController
 
             var windowHandle = window.Properties.NativeWindowHandle.Value;
             var point = getElementPoint is null ? GetScreenPoint(windowHandle, request) : await getElementPoint().ConfigureAwait(false);
-            var target = WindowFromPoint(new NativeMousePoint(point.X, point.Y));
-            if (target == IntPtr.Zero || GetRootOwnerWindow(target) != GetRootOwnerWindow(windowHandle))
+            if (!IsWindowAt(window, point))
             {
                 throw new InvalidOperationException(
                     $"mouse_target_occluded: the point ({point.X}, {point.Y}) is outside the window, or another window covers it.");
@@ -185,7 +184,7 @@ public sealed partial class AutomationController
         }
 
         TryScrollIntoView(element);
-        return (window, () => Task.FromResult(GetUiaHitPoint(automation, element, GetClickPoint(element), operation)));
+        return (window, () => Task.FromResult(GetUiaHitPoint(automation, window, element, GetClickPoint(element), operation)));
     }
 
     private async Task<Point> GetWpfPointAsync(

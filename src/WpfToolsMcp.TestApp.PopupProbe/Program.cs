@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
@@ -105,13 +106,26 @@ public static class Program
         var hidden = Create<Button>("HiddenButton");
         hidden.Visibility = Visibility.Collapsed;
 
-        var panel = new StackPanel();
-        foreach (var element in new UIElement[] { menu, menuStatus, hover, hoverStatus, combo, comboStatus, area, areaStatus, contextButton, contextStatus, canvas, shapeStatus, twins, hidden })
+        // The items have a template, so their automation name is the name of the type.
+        var orders = Create<ListBox>("Orders");
+        var text = new FrameworkElementFactory(typeof(TextBlock));
+        text.SetBinding(TextBlock.TextProperty, new Binding(nameof(Order.Title)));
+        orders.ItemTemplate = new DataTemplate { VisualTree = text };
+        orders.ItemsSource = new[] { new Order("First order"), new Order("Second order") };
+
+        // Scrolled out of view, but the scroll area cannot move.
+        var clipped = Create<Button>("ClippedButton");
+        clipped.Margin = new Thickness(200, 0, 0, 0);
+        clipped.Content = "Clipped";
+        var clip = new Canvas { Width = 100, Height = 20, ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Children = { clipped } };
+
+        var panel = new StackPanel { Background = Brushes.White };
+        foreach (var element in new UIElement[] { menu, menuStatus, hover, hoverStatus, combo, comboStatus, area, areaStatus, contextButton, contextStatus, canvas, shapeStatus, twins, hidden, orders, clip })
         {
             panel.Children.Add(element);
         }
 
-        new Application().Run(new Window { Title = "Popup probe", Width = 420, Height = 640, Content = panel });
+        new Application().Run(new Window { Title = "Popup probe", Width = 420, Height = 740, Content = panel });
     }
 
     private static T Create<T>(string id)
@@ -124,3 +138,8 @@ public static class Program
 }
 
 public sealed class DerivedButton : Button;
+
+public sealed class Order(string title)
+{
+    public string Title { get; } = title;
+}

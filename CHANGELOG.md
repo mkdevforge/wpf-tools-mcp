@@ -17,7 +17,9 @@ affect packaging, CI, licensing, or compatibility.
   the element, also for a shape that is not a rectangle. If another element covers
   the target, they fail with `mouse_target_occluded` and name that element.
 - A mouse click no longer closes an open menu before the click.
-- A locator also finds an element in an open menu, drop-down list, or tooltip.
+- The locators of `click_element`, `invoke`, `hover`, `mouse_wheel`, `select_item`,
+  `resolve_element`, and `get_element_properties` also find elements in open menus,
+  drop-down lists, and tooltips.
 - `send_keys` works when no control has the focus. It also reaches a menu that
   opened while its window was not in front, for example after `click_element`.
 - **Changed:** The index in a WPF XPath now counts hidden siblings too, so an
