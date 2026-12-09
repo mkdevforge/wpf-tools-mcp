@@ -561,28 +561,18 @@ internal static partial class WpfVisualTreeInspector
 
         try
         {
-            var size = uiElement.RenderSize;
-            var width = size.Width;
-            var height = size.Height;
-            if (element is FrameworkElement frameworkElement &&
-                frameworkElement.ActualWidth > 0 &&
-                frameworkElement.ActualHeight > 0)
-            {
-                width = frameworkElement.ActualWidth;
-                height = frameworkElement.ActualHeight;
-            }
-
-            if (!double.IsFinite(width) || !double.IsFinite(height) || width <= 0 || height <= 0)
+            var local = GetLocalBoundsWpf(uiElement);
+            if (!double.IsFinite(local.Width) || !double.IsFinite(local.Height) || local.Width <= 0 || local.Height <= 0)
             {
                 return GetBoundsWpf(element);
             }
 
             var corners = new[]
             {
-                uiElement.PointToScreen(new Point(0, 0)),
-                uiElement.PointToScreen(new Point(width, 0)),
-                uiElement.PointToScreen(new Point(0, height)),
-                uiElement.PointToScreen(new Point(width, height))
+                uiElement.PointToScreen(local.TopLeft),
+                uiElement.PointToScreen(local.TopRight),
+                uiElement.PointToScreen(local.BottomLeft),
+                uiElement.PointToScreen(local.BottomRight)
             };
             if (corners.Any(point => !double.IsFinite(point.X) || !double.IsFinite(point.Y)))
             {

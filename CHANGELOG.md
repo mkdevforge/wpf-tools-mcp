@@ -20,7 +20,8 @@ affect packaging, CI, licensing, or compatibility.
   UI Automation searches the whole window.
 - `take_screenshot` with a locator uses a WPF agent that is already in the
   application. Before, it always used UI Automation.
-- Screenshot correlation gets the UI Automation tree in one call. With a
+- Screenshot correlation reads the children of an element and their properties
+  in one call, not one call for each property. With a
   connected agent, the direct hit of UI Automation is the element that WPF hit
   testing finds, as for the mouse tools, so an empty overlay is no longer the
   direct hit. UI Automation XPaths read the labels of all siblings in one call.
@@ -38,8 +39,8 @@ affect packaging, CI, licensing, or compatibility.
 - `click_element` warns when a semantic click on a menu or drop-down button
   opens nothing. The `click_element` of the core profile accepts `clickMode`, so
   that you can click with the mouse.
-- WPF bounds of a shape are the bounds of its figure. All WPF bounds include the
-  transforms of the element.
+- WPF bounds of a shape are the bounds of its figure, also in screenshot
+  correlation. All WPF bounds include the transforms of the element.
 - A `root` locator uses a visible element first, so a hidden copy does not make
   it ambiguous. `find_elements` with backend `Wpf` warns that it does not search
   open popups.

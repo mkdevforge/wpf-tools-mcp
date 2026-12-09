@@ -687,6 +687,39 @@ public sealed class ToolErrorContractTests
             result.StructuredContent!.Value.GetRawText(),
             JsonOptions) ?? throw new AssertionException("Tool error envelope deserialized to null.");
 
+    [Test]
+    public void Error_text_leaves_out_the_type_of_an_own_exception()
+    {
+        const string message = "ambiguous_element: Locator is ambiguous (found 2). Provide 'index' to disambiguate.";
+        var own = MapException(new OwnInvalidOperationException(message));
+        var foreign = MapException(new ObjectDisposedException("Window", message));
+        var ownText = FormatCompatibilityText(own);
+        var foreignText = FormatCompatibilityText(foreign);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(own.Code, Is.EqualTo("ambiguous_element"));
+            Assert.That(own.Cause!.Type, Is.EqualTo(typeof(OwnInvalidOperationException).FullName));
+            Assert.That(ownText, Does.Not.Contain(nameof(OwnInvalidOperationException)));
+            Assert.That(ownText, Does.Contain("Locator is ambiguous (found 2)"));
+            Assert.That(foreignText, Does.Contain(typeof(ObjectDisposedException).FullName));
+        });
+    }
+
+    private static string FormatCompatibilityText(ToolErrorInfo error)
+    {
+        var serverAssembly = Assembly.LoadFrom(Path.ChangeExtension(
+            McpServerPaths.FindMcpServerExecutable(),
+            ".dll"));
+        var filter = serverAssembly.GetType(
+            "WpfToolsMcp.McpServer.Tools.McpToolErrorFilter",
+            throwOnError: true)!;
+        var method = filter.GetMethod("FormatCompatibilityText", BindingFlags.NonPublic | BindingFlags.Static)!;
+        return (string)method.Invoke(null, [error])!;
+    }
+
+    private sealed class OwnInvalidOperationException(string message) : InvalidOperationException(message);
+
     private static ToolErrorInfo MapException(Exception exception)
     {
         var serverAssembly = Assembly.LoadFrom(Path.ChangeExtension(

@@ -138,23 +138,25 @@ public sealed partial class AutomationController
         {
             try
             {
-                if (await TryResolveWpfLocatorTargetForAutoAsync(
-                        window,
-                        locator,
-                        timeoutMs: 0,
-                        pollIntervalMs: 100,
-                        stableMs: 0,
-                        visibleOnly: true,
-                        includeOffViewport: true,
-                        interactiveOnly: false,
-                        interactiveMode: InteractiveMode.Heuristic,
-                        cancellationToken).ConfigureAwait(false) is not null)
+                var search = await SearchWpfLocatorTargetForAutoAsync(
+                    window,
+                    locator,
+                    timeoutMs: 0,
+                    pollIntervalMs: 100,
+                    stableMs: 0,
+                    visibleOnly: true,
+                    includeOffViewport: true,
+                    interactiveOnly: false,
+                    interactiveMode: InteractiveMode.Heuristic,
+                    cancellationToken).ConfigureAwait(false);
+                if (search.Target is not null)
                 {
                     return window;
                 }
 
-                // A failed call also returns null, but it ends the connection.
-                wpfSearchedWindow = IsAgentConnected;
+                // Only a completed search without a match lets the popups go first. After a failed or skipped
+                // search, UI Automation checks the window first.
+                wpfSearchedWindow = search.SearchedWindow;
             }
             catch (ElementResolutionAmbiguityException)
             {

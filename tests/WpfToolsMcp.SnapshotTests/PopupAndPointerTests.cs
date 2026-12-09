@@ -329,7 +329,7 @@ public sealed class PopupAndPointerTests
         // UI Automation alone names the overlay, because it finds elements by their bounds. WPF hit testing finds the
         // button, or the text in it.
         var direct = correlated.Correlation!.Backends.Single().Candidates.Single(candidate => candidate.MatchKind == ScreenshotCorrelationMatchKind.DirectHit);
-        Assert.That(direct.Element.XPath, Does.StartWith(button.Element.XPath));
+        Assert.That(direct.Element.XPath, Does.StartWith(button.Element.XPath!));
 
         // The WPF agent searches only the window, and the result says so while a menu is open.
         _ = await Call<ClickElementResponse>("click_element", new() { ["locator"] = Id("ContextButton") });

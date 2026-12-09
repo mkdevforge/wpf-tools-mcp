@@ -2112,7 +2112,7 @@ public sealed partial class AutomationController
                 recoveryActions: retryable
                     ? [FailureDiagnostics.Recovery.Retry, FailureDiagnostics.Recovery.UseUia]
                     : [FailureDiagnostics.Recovery.UseUia],
-                retryAfterMs: 15_000,
+                retryAfterMs: retryable ? (int)PassiveConnectPause.TotalMilliseconds : null,
                 inner: exception));
         return null;
     }

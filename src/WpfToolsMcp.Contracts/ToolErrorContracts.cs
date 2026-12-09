@@ -43,6 +43,14 @@ public sealed record DiagnosticCauseInfo(
 
     [JsonPropertyName("messageUnavailableReason"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? MessageUnavailableReason { get; init; }
+
+    /// <summary>
+    /// True if the type is an exception of this program that derives from InvalidOperationException or
+    /// ArgumentException. Its message has all the information, so the error text leaves out the type. The JSON does
+    /// not have this value.
+    /// </summary>
+    [JsonIgnore]
+    public bool TypeIsOwnException { get; init; }
 }
 
 public sealed record ToolErrorContext

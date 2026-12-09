@@ -1005,18 +1005,7 @@ internal static partial class WpfVisualTreeInspector
                 return null;
             }
 
-            var local = new System.Windows.Rect(ue.RenderSize);
-            if (element is FrameworkElement fe && fe.ActualWidth > 0 && fe.ActualHeight > 0)
-            {
-                local = new System.Windows.Rect(0, 0, fe.ActualWidth, fe.ActualHeight);
-            }
-
-            // A hidden shape keeps the content bounds of its last drawing.
-            if (element is System.Windows.Shapes.Shape { IsVisible: true } shape &&
-                VisualTreeHelper.GetContentBounds(shape) is { IsEmpty: false, Width: > 0, Height: > 0 } drawn)
-            {
-                local = drawn;
-            }
+            var local = GetLocalBoundsWpf(ue);
 
             // PointToScreen gives device pixels and applies the transforms of the element and its ancestors.
             var corners = new[] { local.TopLeft, local.TopRight, local.BottomLeft, local.BottomRight }
@@ -1034,6 +1023,27 @@ internal static partial class WpfVisualTreeInspector
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// The bounds of the element in its own coordinates. A visible shape uses the bounds of its figure.
+    /// </summary>
+    private static System.Windows.Rect GetLocalBoundsWpf(UIElement element)
+    {
+        var local = new System.Windows.Rect(element.RenderSize);
+        if (element is FrameworkElement fe && fe.ActualWidth > 0 && fe.ActualHeight > 0)
+        {
+            local = new System.Windows.Rect(0, 0, fe.ActualWidth, fe.ActualHeight);
+        }
+
+        // A hidden shape keeps the content bounds of its last drawing.
+        if (element is System.Windows.Shapes.Shape { IsVisible: true } shape &&
+            VisualTreeHelper.GetContentBounds(shape) is { IsEmpty: false, Width: > 0, Height: > 0 } drawn)
+        {
+            local = drawn;
+        }
+
+        return local;
     }
 
     private static ContractRect? TryGetClientBoundsScreen(Window window)

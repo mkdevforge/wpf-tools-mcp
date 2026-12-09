@@ -530,13 +530,13 @@ internal static partial class McpToolErrorFilter
             message is not null &&
             char.IsUpper(message[0]) &&
             string.IsNullOrWhiteSpace(cause.Details) &&
-            UsualExceptionTypes.Contains(cause.Type))
+            (cause.TypeIsOwnException || UsualExceptionTypes.Contains(cause.Type)))
         {
             return Bound($"{error.Code}: {message}", MaxCompatibilityTextLength, text);
         }
 
         // The type of a usual exception tells nothing that the message does not.
-        var causeSummary = UsualExceptionTypes.Contains(cause.Type) ? "" : cause.Type;
+        var causeSummary = cause.TypeIsOwnException || UsualExceptionTypes.Contains(cause.Type) ? "" : cause.Type;
         if (message is not null)
         {
             causeSummary += causeSummary.Length == 0 ? message : $": {message}";
@@ -791,9 +791,18 @@ internal static partial class McpToolErrorFilter
         {
             Message = hasMessage ? message : null,
             Details = details,
-            MessageUnavailableReason = messageRead.UnavailableReason
+            MessageUnavailableReason = messageRead.UnavailableReason,
+            TypeIsOwnException = IsOwnException(exception)
         };
     }
+
+    /// <summary>
+    /// An exception of this program that derives from a usual type, such as the exception for an ambiguous UI
+    /// Automation locator. Its message has all the information.
+    /// </summary>
+    private static bool IsOwnException(Exception exception) =>
+        exception is InvalidOperationException or ArgumentException &&
+        exception.GetType().Namespace?.StartsWith("WpfToolsMcp.", StringComparison.Ordinal) == true;
 
     private static DiagnosticCauseInfo? NormalizeCause(DiagnosticCauseInfo? cause)
     {
@@ -806,7 +815,8 @@ internal static partial class McpToolErrorFilter
                 Details = BoundOptional(cause.Details, MaxCauseDetailsLength),
                 MessageUnavailableReason = BoundOptional(
                     cause.MessageUnavailableReason,
-                    MaxCauseMessageLength)
+                    MaxCauseMessageLength),
+                TypeIsOwnException = cause.TypeIsOwnException
             };
     }
 
