@@ -45,6 +45,17 @@ function Get-QaInfoValue([pscustomobject] $Info, [string] $Name) {
     return $null
 }
 
+# Returns the vmLease of get_server_environment if another MCP client uses the machine, otherwise $null.
+# Since preview.32, the server reports a free machine as "held: false". An older server leaves out
+# vmLease when the machine is free, and its vmLease has no "held" value.
+function Get-QaOtherLeaseHolder([pscustomobject] $Environment) {
+    $lease = Get-QaInfoValue $Environment 'vmLease'
+    if (-not $lease) { return $null }
+    $held = if ($lease.PSObject.Properties['held']) { [bool] $lease.held } else { $true }
+    if ($held -and -not [bool] (Get-QaInfoValue $lease 'heldByYou')) { return $lease }
+    return $null
+}
+
 function Test-QaElevated {
     $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
