@@ -50,6 +50,20 @@ public sealed partial class AutomationController
     /// <summary>WPF gives a popup no owner if it opens while its window is not in front.</summary>
     private static bool IsPopupWithoutOwner(IntPtr handle) => IsPopup(handle) && GetRootOwnerWindow(handle) == handle;
 
+    /// <summary>A popup without an owner can belong to each window of its process.</summary>
+    private static bool IsWindowOfPopup(IntPtr handle, IntPtr popup)
+    {
+        if (handle == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        _ = GetWindowThreadProcessId(handle, out var processId);
+        _ = GetWindowThreadProcessId(popup, out var popupProcessId);
+        return processId == popupProcessId &&
+               (GetRootOwnerWindow(handle) == GetRootOwnerWindow(popup) || IsPopupWithoutOwner(popup));
+    }
+
     /// <summary>
     /// A menu that opens while its window is not in front does not get the keyboard focus. Without the focus,
     /// Escape and the arrow keys do not reach it.

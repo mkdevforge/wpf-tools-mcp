@@ -2729,12 +2729,31 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             throw new InvalidOperationException("Window handle is not available.");
         }
 
-        // The activation of a popup closes it. Its input works while the window that owns it is in front.
+        // The activation of a popup closes it. Its input works while its application is in front, so the
+        // window of the popup comes to the front instead.
         var foregroundBefore = GetForegroundWindow();
-        if (IsPopupWithoutOwner(windowHandle) ||
-            IsPopup(windowHandle) && GetRootOwnerWindow(foregroundBefore) == GetRootOwnerWindow(windowHandle))
+        if (IsPopup(windowHandle))
         {
-            return;
+            if (IsWindowOfPopup(foregroundBefore, windowHandle))
+            {
+                return;
+            }
+
+            _ = GetWindowThreadProcessId(windowHandle, out var popupProcessId);
+            var owner = EnumerateVisibleTopLevelWindowHandles((int)popupProcessId)
+                .FirstOrDefault(handle => !IsPopup(handle) && IsWindowOfPopup(handle, windowHandle));
+            if (owner != IntPtr.Zero)
+            {
+                await EnsureWindowForegroundAsync(
+                    window.Automation.FromHandle(owner).AsWindow(),
+                    operation,
+                    policy,
+                    effects,
+                    settleDelayMs,
+                    cancellationToken,
+                    focusWindow: false).ConfigureAwait(false);
+                return;
+            }
         }
 
         var requiresForegroundTransition = foregroundBefore != windowHandle;
