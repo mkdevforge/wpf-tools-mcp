@@ -293,7 +293,7 @@ public sealed class PopupAndPointerTests
     [Test]
     public async Task A_root_with_a_hidden_copy_uses_the_visible_one()
     {
-        var found = await Call<FindElementsResponse>("find_elements", new() { ["root"] = Id("Twin"), ["query"] = new { } });
+        var found = await Call<FindElementsResponse>("find_elements", new() { ["root"] = Id("Twin"), ["query"] = new { type = "TextBlock" } });
         Assert.Multiple(() =>
         {
             Assert.That(found.BackendUsed, Is.EqualTo(InspectionBackend.Wpf));
@@ -326,16 +326,17 @@ public sealed class PopupAndPointerTests
             }
         });
 
-        // UI Automation alone names the overlay, because it finds elements by their bounds.
+        // UI Automation alone names the overlay, because it finds elements by their bounds. WPF hit testing finds the
+        // button, or the text in it.
         var direct = correlated.Correlation!.Backends.Single().Candidates.Single(candidate => candidate.MatchKind == ScreenshotCorrelationMatchKind.DirectHit);
-        Assert.That(direct.Element.AutomationId, Is.EqualTo("UnderOverlay"));
+        Assert.That(direct.Element.XPath, Does.StartWith(button.Element.XPath));
 
         // The WPF agent searches only the window, and the result says so while a menu is open.
         _ = await Call<ClickElementResponse>("click_element", new() { ["locator"] = Id("ContextButton") });
         await WaitForText("ContextStatus", "open");
         var wpfOnly = await diagnostics.CallToolAsync<FindElementsResponse>(
             "find_elements",
-            new Dictionary<string, object?> { ["sessionId"] = session, ["backend"] = "Wpf", ["query"] = new { automationId = "ContextItem" } });
+            new Dictionary<string, object?> { ["sessionId"] = session, ["backend"] = "Wpf", ["query"] = new { automationIdEquals = "ContextItem" } });
         Assert.That(wpfOnly.Warnings, Has.Some.Contains("does not search the open menus"));
         _ = await Call<JsonObject>("send_keys", new() { ["sequence"] = new[] { new { key = "Escape" } } });
         await WaitForText("ContextStatus", "closed");
