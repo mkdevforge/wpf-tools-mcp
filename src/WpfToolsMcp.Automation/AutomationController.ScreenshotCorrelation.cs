@@ -307,10 +307,11 @@ public sealed partial class AutomationController
 
         // WPF hit testing knows which element takes the mouse at the point. UI Automation finds the element by the
         // bounds, so it can name an empty overlay. Only the matches contain the point, so only they are compared.
+        // The first peer with exactly one matching node decides. Two matching nodes are not a reliable answer.
         var directIds = new HashSet<int>();
         var wpfDirect = wpfPeers?
-            .Select(peer => matches.FirstOrDefault(match => IsUiaNodeOfPeer(match, peer)))
-            .FirstOrDefault(match => match is not null);
+            .Select(peer => matches.Where(match => IsUiaNodeOfPeer(match, peer)).Take(2).ToArray())
+            .FirstOrDefault(found => found.Length > 0) is [var single] ? single : null;
         if (wpfDirect is not null)
         {
             directIds.Add(wpfDirect.Id);
@@ -770,12 +771,14 @@ public sealed partial class AutomationController
         }
     }
 
-    /// <summary>The same test as the agent uses for a hit point: control type, automation ID, and bounds.</summary>
+    /// <summary>UI Automation reads its values from the peer, so they are equal: type, ID, name, class, and bounds.</summary>
     private static bool IsUiaNodeOfPeer(UiaCorrelationNode node, UiaMappingSource peer)
     {
         if (node.Bounds is not { } bounds ||
             !string.Equals(GetControlTypeName(node.Element), peer.ControlType, StringComparison.OrdinalIgnoreCase) ||
-            !string.IsNullOrEmpty(peer.AutomationId) && !string.Equals(GetAutomationId(node.Element), peer.AutomationId, StringComparison.Ordinal))
+            !string.IsNullOrEmpty(peer.AutomationId) && !string.Equals(GetAutomationId(node.Element), peer.AutomationId, StringComparison.Ordinal) ||
+            !string.IsNullOrEmpty(peer.Name) && !string.Equals(GetName(node.Element), peer.Name, StringComparison.Ordinal) ||
+            !string.IsNullOrEmpty(peer.ClassName) && !string.Equals(GetClassName(node.Element), peer.ClassName, StringComparison.Ordinal))
         {
             return false;
         }
@@ -797,7 +800,9 @@ public sealed partial class AutomationController
         ScreenshotCorrelationPoint? screenPoint,
         CancellationToken cancellationToken)
     {
+        // WPF hit testing in the window does not see a window in front of it, such as a popup or another application.
         if (screenPoint is null ||
+            GetAncestor(WindowFromPoint(new NativeMousePoint(screenPoint.X, screenPoint.Y)), GetAncestorRoot) != new IntPtr(windowHandle) ||
             GetAutoBackendRoute(window) == AutoBackendRoute.Uia ||
             await EnsureAgentConnectedOrNullAsync(cancellationToken).ConfigureAwait(false) is not { } client ||
             !AgentSupportsCapability(client, AgentProtocolCapabilities.GetUiaPeersAtPoint))

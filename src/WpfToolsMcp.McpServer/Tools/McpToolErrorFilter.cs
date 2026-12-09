@@ -523,9 +523,11 @@ internal static partial class McpToolErrorFilter
         }
 
         // "element_not_found: No element matched the locator. Cause: Locator did not match any element." says the
-        // same thing twice. The message of the cause is the more exact text.
+        // same thing twice. The message of the cause is the more exact text. A message that does not start as a
+        // sentence, such as "not_found for 'x'", needs the detail before it.
         if (error.DetailRestatesCode &&
             message is not null &&
+            char.IsUpper(message[0]) &&
             string.IsNullOrWhiteSpace(cause.Details) &&
             UsualExceptionTypes.Contains(cause.Type))
         {

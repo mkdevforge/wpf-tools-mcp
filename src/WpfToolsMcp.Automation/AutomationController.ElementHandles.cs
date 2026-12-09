@@ -727,17 +727,34 @@ public sealed partial class AutomationController
             return root.XPath.Trim();
         }
 
-        var resolved = await ResolveWpfElementRefAsync(
-            root,
-            windowHandle,
-            visibleOnly: false,
-            includeOffViewport: true,
-            interactiveOnly: false,
-            interactiveMode: InteractiveMode.Heuristic,
-            cancellationToken).ConfigureAwait(false);
+        // As for the other locators, a visible element comes first, so a hidden copy does not make the root ambiguous.
+        try
+        {
+            return (await ResolveAsync(visibleOnly: true).ConfigureAwait(false)).XPath;
+        }
+        catch (InvalidOperationException ex) when (IsWaitableWpfNotFound(ex))
+        {
+            return (await ResolveAsync(visibleOnly: false).ConfigureAwait(false)).XPath;
+        }
 
-        return resolved.XPath;
+        Task<ElementRef> ResolveAsync(bool visibleOnly) =>
+            ResolveWpfElementRefAsync(
+                root,
+                windowHandle,
+                visibleOnly,
+                includeOffViewport: true,
+                interactiveOnly: false,
+                interactiveMode: InteractiveMode.Heuristic,
+                cancellationToken);
     }
+
+    /// <summary>The warning when Auto uses UI Automation because the WPF agent could not use the root.</summary>
+    private static string DescribeAutoRootFallback(Exception exception, FailureInfo failure) =>
+        exception is InvalidOperationException invalidOperation && IsAutoWpfLocatorAmbiguous(invalidOperation)
+            ? "backend=auto: the root locator matches more than one WPF element; used UIA. Set the index of the root, or use its XPath."
+            : IsAutoWpfScopeMiss(exception)
+                ? "backend=auto: WPF root locator could not be resolved; used UIA."
+                : $"backend=auto: WPF backend unavailable ({failure.Code} at {failure.Stage}); used UIA.";
 
     private static (bool Satisfied, string? FailureReason) CheckStableBounds(
         Rect? bounds,

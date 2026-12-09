@@ -816,7 +816,12 @@ public sealed record ClickElementRequest(
 public sealed record ClickElementResponse(
     bool Clicked,
     string MethodUsed,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null)
+{
+    /// <summary>Set when the click had no effect that the tool could see, although it should have one.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Warning { get; init; }
+}
 
 public sealed record MouseClickRequest(
     int X,
@@ -860,7 +865,19 @@ public sealed record PointerResponse(int XScreen, int YScreen, InteractionEffect
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PopupInfo>? Popups { get; init; }
+
+    /// <summary>The element that the locator or elementId selected. Null for a point.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PointerTarget? Target { get; init; }
 }
+
+/// <summary>The element that a mouse tool moved to. The elementId selects it again.</summary>
+public sealed record PointerTarget(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Type,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AutomationId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? XPath,
+    [property: JsonPropertyName("elementId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ElementId);
 
 public sealed record InvokeRequest(
     ElementLocator? Locator = null,

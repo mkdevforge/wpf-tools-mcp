@@ -149,7 +149,18 @@ public sealed class VmLeaseTests
 
         start.Environment["WPF_QA_COMMON_SCRIPT"] = Path.Combine(RepoRoot.Find(), "scripts", "vm", "WpfQaVm.Common.ps1");
         start.Environment["WPF_QA_ENVIRONMENTS"] = new JsonArray(cases.Select(c => (JsonNode)c.Environment).ToArray()).ToJsonString();
-        using var process = Process.Start(start)!;
+        Process process;
+        try
+        {
+            process = Process.Start(start)!;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            Assert.Ignore("PowerShell 7 (pwsh) is not installed. The vm commands run their scripts with it.");
+            return;
+        }
+
+        using var _ = process;
         var output = process.StandardOutput.ReadToEndAsync();
         var error = await process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();

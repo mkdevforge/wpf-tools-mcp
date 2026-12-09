@@ -47,7 +47,7 @@ public sealed partial class AutomationController
             EnsurePhysicalInputAllowed(operation, policy, semanticAlternative);
 
             var effects = new InteractionEffectTracker();
-            var (window, getElementPoint) = await ResolvePointerTargetAsync(request, hasElementId, cancellationToken).ConfigureAwait(false);
+            var (window, getElementPoint, target) = await ResolvePointerTargetAsync(request, hasElementId, cancellationToken).ConfigureAwait(false);
 
             // Focus would close an open menu or drop-down list.
             await PrepareWindowForPhysicalInputAsync(
@@ -87,13 +87,28 @@ public sealed partial class AutomationController
             effects.MarkMouseInput(cursorMoved: true);
             await Task.Delay(Math.Max(request.DwellMs, UiDelayMs), cancellationToken).ConfigureAwait(false);
 
-            var popups = GetOpenPopups(windowHandle)
+            PopupInfo[] ReadPopups() => GetOpenPopups(windowHandle)
                 .Select(popup => request.WheelNotches is null ? popup with { Text = GetPopupText(popup.Handle) } : popup)
                 .ToArray();
+
+            // A tooltip can fill in its content after it opens. Read it until two reads give the same text.
+            var popups = ReadPopups();
+            for (var read = 0; read < 3 && request.WheelNotches is null && popups.Length > 0; read++)
+            {
+                await Task.Delay(150, cancellationToken).ConfigureAwait(false);
+                var again = ReadPopups();
+                if (again.Select(popup => (popup.Handle, popup.Text)).SequenceEqual(popups.Select(popup => (popup.Handle, popup.Text))))
+                {
+                    break;
+                }
+
+                popups = again;
+            }
             trace?.SetSummary($"x={point.X} y={point.Y} notches={request.WheelNotches ?? 0} popups={popups.Length}");
             return new PointerResponse(point.X, point.Y, effects.ToContract())
             {
-                Popups = popups.Length > 0 ? popups : null
+                Popups = popups.Length > 0 ? popups : null,
+                Target = target
             };
         }
         catch (Exception ex)
@@ -110,14 +125,15 @@ public sealed partial class AutomationController
     /// <summary>A tooltip shows its text only while the mouse stays, so the result of hover has it.</summary>
     private string? GetPopupText(long popupHandle)
     {
-        const int maxNodes = 200;
+        const int maxNodes = 500;
         const int maxLength = 1_000;
         try
         {
             var automation = EnsureAutomation();
             var popup = FindWindowByHandle(EnsureAttached(), automation, popupHandle);
-            // A native tooltip has its text in the name of the popup window.
-            var texts = EnumerateSelfAndDescendantsDepthFirst(popup, automation.TreeWalkerFactory.GetControlViewWalker())
+            // A native tooltip has its text in the name of the popup window. The raw view also has the text blocks in
+            // the template of the content, which the control view leaves out.
+            var texts = EnumerateSelfAndDescendantsDepthFirst(popup, automation.TreeWalkerFactory.GetRawViewWalker())
                 .Take(maxNodes)
                 .Select(GetName)
                 .Where(name => !string.IsNullOrWhiteSpace(name))
@@ -144,8 +160,11 @@ public sealed partial class AutomationController
             : throw new InvalidOperationException("The client area of the window is not available.");
     }
 
-    /// <summary>Returns the window, and a method that finds the point when the window is in front.</summary>
-    private async Task<(Window Window, Func<Task<Point>>? GetPoint)> ResolvePointerTargetAsync(
+    /// <summary>
+    /// Returns the window, a method that finds the point when the window is in front, and the element. The element
+    /// tells the caller what the mouse reached, for example which of the matches of a locator with an index.
+    /// </summary>
+    private async Task<(Window Window, Func<Task<Point>>? GetPoint, PointerTarget? Target)> ResolvePointerTargetAsync(
         PointerRequest request,
         bool hasElementId,
         CancellationToken cancellationToken)
@@ -168,10 +187,15 @@ public sealed partial class AutomationController
             window = FindWindowByHandle(application, automation, handle.WindowHandle);
             if (handle.Backend == InspectionBackend.Wpf)
             {
-                return (window, () => GetWpfPointAsync(window, handle, operation, cancellationToken));
+                return (window, () => GetWpfPointAsync(window, handle, operation, cancellationToken), DescribePointerTarget(handle, elementId));
             }
 
-            element = ResolveUiaElementById(window, rawWalker, elementId, out _, UiaHandleResolutionMode.RequireRegisteredIdentity);
+            element = ResolveUiaElementById(window, rawWalker, elementId, out var idXPath, UiaHandleResolutionMode.RequireRegisteredIdentity);
+            TryScrollIntoView(element);
+            return (
+                window,
+                () => GetUiaHitPointAsync(window, element, GetClickPoint(element), operation, cancellationToken),
+                new PointerTarget(element.ControlType.ToString(), GetAutomationId(element), GetName(element), ToUiaXPath(idXPath), elementId));
         }
         else
         {
@@ -180,7 +204,7 @@ public sealed partial class AutomationController
                 : FindMainWindow(application, automation);
             if (request.Locator is null)
             {
-                return (window, null);
+                return (window, null, null);
             }
 
             window = await FindWindowOfLocatorAsync(window, request.Locator, cancellationToken).ConfigureAwait(false);
@@ -197,7 +221,7 @@ public sealed partial class AutomationController
                 cancellationToken).ConfigureAwait(false);
             if (wpfTarget is not null)
             {
-                return (window, () => GetWpfPointAsync(window, wpfTarget.Handle, operation, cancellationToken));
+                return (window, () => GetWpfPointAsync(window, wpfTarget.Handle, operation, cancellationToken), DescribePointerTarget(wpfTarget.Handle, wpfTarget.ElementId));
             }
 
             element = await ResolveUiaElementWithWaitAsync(
@@ -212,8 +236,23 @@ public sealed partial class AutomationController
         }
 
         TryScrollIntoView(element);
-        return (window, () => GetUiaHitPointAsync(window, element, GetClickPoint(element), operation, cancellationToken));
+        var xpath = ComputeXPath(window, element, rawWalker);
+        var uiaElementId = _elementHandles.RegisterUia(
+            window.Properties.NativeWindowHandle.Value.ToInt64(),
+            xpath,
+            TryGetRuntimeId(element),
+            element.ControlType.ToString(),
+            GetAutomationId(element),
+            GetName(element),
+            GetClassName(element));
+        return (
+            window,
+            () => GetUiaHitPointAsync(window, element, GetClickPoint(element), operation, cancellationToken),
+            new PointerTarget(element.ControlType.ToString(), GetAutomationId(element), GetName(element), ToUiaXPath(xpath), uiaElementId));
     }
+
+    private static PointerTarget DescribePointerTarget(ElementHandle handle, string elementId) =>
+        new(handle.Type, handle.AutomationId, handle.Name, handle.XPath, elementId);
 
     private async Task<Point> GetWpfPointAsync(
         Window window,

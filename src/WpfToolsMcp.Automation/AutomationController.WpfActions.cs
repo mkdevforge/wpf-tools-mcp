@@ -174,6 +174,40 @@ public sealed partial class AutomationController
         return message.Contains("set_value_unsupported_wpf_target:", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// A semantic click raises the Click event, but some menu buttons open their menu on the mouse press. Then
+    /// nothing happens, and the result would say that the click worked. Only an element whose type names a menu or
+    /// drop-down list is checked, so other clicks get no warning and no delay.
+    /// </summary>
+    private async Task<string?> CheckSemanticMenuClickAsync(
+        Window window,
+        ElementHandle handle,
+        string methodUsed,
+        int popupsBefore,
+        CancellationToken cancellationToken)
+    {
+        static bool NamesMenuOpener(string? type) =>
+            type is not null &&
+            !type.EndsWith("MenuItem", StringComparison.OrdinalIgnoreCase) &&
+            (type.Contains("Menu", StringComparison.OrdinalIgnoreCase) ||
+             type.Contains("DropDown", StringComparison.OrdinalIgnoreCase) ||
+             type.Contains("SplitButton", StringComparison.OrdinalIgnoreCase));
+
+        if (!NamesMenuOpener(handle.Type) && !NamesMenuOpener(handle.ClassName))
+        {
+            return null;
+        }
+
+        await Task.Delay(Math.Max(UiDelayMs, 200), cancellationToken).ConfigureAwait(false);
+        if (GetOpenPopups(window.Properties.NativeWindowHandle.Value).Count > popupsBefore)
+        {
+            return null;
+        }
+
+        return $"click_element used {methodUsed} on the {handle.Type}, but no menu or drop-down list opened. "
+            + "Some menu buttons open only on a mouse press. To click with the mouse, use clickMode mouseAlways.";
+    }
+
     private async Task<InvokeResponse?> TryInvokeWpfAsync(
         string publicElementId,
         ElementHandle handle,

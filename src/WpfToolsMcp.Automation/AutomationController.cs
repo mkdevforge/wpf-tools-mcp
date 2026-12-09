@@ -2361,12 +2361,16 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     return response;
                 }
 
+                var popupsBefore = GetOpenPopups(window.Properties.NativeWindowHandle.Value).Count;
                 var wpfClick = await TryInvokeWpfAsync(elementId, handle, cancellationToken).ConfigureAwait(false);
                 if (wpfClick is not null)
                 {
                     effects.MarkSemantic();
                     trace?.SetSummary($"method={wpfClick.MethodUsed}");
-                    return new ClickElementResponse(true, wpfClick.MethodUsed ?? "wpf_invoke", effects.ToContract());
+                    return new ClickElementResponse(true, wpfClick.MethodUsed ?? "wpf_invoke", effects.ToContract())
+                    {
+                        Warning = await CheckSemanticMenuClickAsync(window, handle, wpfClick.MethodUsed ?? "wpf_invoke", popupsBefore, cancellationToken).ConfigureAwait(false)
+                    };
                 }
 
                 try
@@ -2437,6 +2441,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     return response;
                 }
 
+                var popupsBefore = GetOpenPopups(window.Properties.NativeWindowHandle.Value).Count;
                 var wpfClick = await TryInvokeWpfAsync(
                     wpfTarget.ElementId,
                     wpfTarget.Handle,
@@ -2445,7 +2450,10 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 {
                     effects.MarkSemantic();
                     trace?.SetSummary($"method={wpfClick.MethodUsed}");
-                    return new ClickElementResponse(true, wpfClick.MethodUsed ?? "wpf_invoke", effects.ToContract());
+                    return new ClickElementResponse(true, wpfClick.MethodUsed ?? "wpf_invoke", effects.ToContract())
+                    {
+                        Warning = await CheckSemanticMenuClickAsync(window, wpfTarget.Handle, wpfClick.MethodUsed ?? "wpf_invoke", popupsBefore, cancellationToken).ConfigureAwait(false)
+                    };
                 }
 
                 try
@@ -8882,9 +8890,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                         {
                             canTryWpf = false;
                             var failure = ClassifyAutoWpfFallbackFailure(ex);
-                            warnings = IsAutoWpfScopeMiss(ex)
-                                ? ["backend=auto: WPF root locator could not be resolved; used UIA."]
-                                : [$"backend=auto: WPF backend unavailable ({failure.Code} at {failure.Stage}); used UIA."];
+                            warnings = [DescribeAutoRootFallback(ex, failure)];
                             fallback = CreateWpfToUiaFallback(
                                 attempted: true,
                                 failure: failure);
@@ -9151,9 +9157,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                         {
                             canTryWpf = false;
                             var failure = ClassifyAutoWpfFallbackFailure(ex);
-                            warnings = IsAutoWpfScopeMiss(ex)
-                                ? ["backend=auto: WPF root locator could not be resolved; used UIA."]
-                                : [$"backend=auto: WPF backend unavailable ({failure.Code} at {failure.Stage}); used UIA."];
+                            warnings = [DescribeAutoRootFallback(ex, failure)];
                             fallback = CreateWpfToUiaFallback(
                                 attempted: true,
                                 failure: failure);

@@ -133,6 +133,7 @@ public sealed partial class AutomationController
         var automation = EnsureAutomation();
         var controlWalker = automation.TreeWalkerFactory.GetControlViewWalker();
         var rawWalker = automation.TreeWalkerFactory.GetRawViewWalker();
+        var wpfSearchedWindow = false;
         if (IsAgentConnected)
         {
             try
@@ -151,6 +152,8 @@ public sealed partial class AutomationController
                 {
                     return window;
                 }
+
+                wpfSearchedWindow = true;
             }
             catch (ElementResolutionAmbiguityException)
             {
@@ -158,9 +161,15 @@ public sealed partial class AutomationController
             }
         }
 
-        // A search of a popup takes milliseconds, and a UI Automation search of a large window takes seconds.
-        // The WPF agent did not find the element in the window, so it is most likely in a popup. The last popup
-        // is in front.
+        // Without the WPF search, the window keeps its priority, as UI Automation searches all of it.
+        if (!wpfSearchedWindow && HasMatch(window))
+        {
+            return window;
+        }
+
+        // A search of a popup takes milliseconds, and a UI Automation search of a large window takes seconds. When
+        // the WPF agent did not find the element in the window, it is most likely in a popup. The last popup is in
+        // front.
         foreach (var popup in popups.Reverse())
         {
             try

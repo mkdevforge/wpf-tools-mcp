@@ -690,6 +690,7 @@ public static class CoreInteractionTools
         [Description("Element locator")] CoreElementLocator? locator = null,
         [Description("Element ID")] string? elementId = null,
         [Description("Click type: single, double, or right")] string? clickType = null,
+        [Description("Click mode: auto, or mouseAlways to click with the mouse. Some menu buttons open only on a mouse press")] string? clickMode = null,
         [Description("Interaction policy override")] InteractionPolicy? interactionPolicy = null,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
@@ -703,6 +704,7 @@ public static class CoreInteractionTools
                         ElementId: elementId,
                         WindowHandle: hasElementId ? null : effectiveWindowHandle,
                         ClickType: ParseClickType(clickType),
+                        ClickMode: InteractionTools.ParseClickMode(clickMode),
                         InteractionPolicy: sessions.ResolveInteractionPolicy(sessionId, interactionPolicy)),
                     cancellationToken),
                 cancellationToken);

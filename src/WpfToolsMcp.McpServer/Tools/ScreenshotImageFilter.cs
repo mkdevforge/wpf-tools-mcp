@@ -41,7 +41,7 @@ internal static class ScreenshotImageFilter
 
             if (call.Name == "take_screenshot" && content.TryGetProperty("path", out var path))
             {
-                result.Content = [.. result.Content, CreateContent(ClientPathMap.Current.ToServer(path.GetString()!))];
+                result.Content = [.. result.Content, .. CreateContent(ClientPathMap.Current.ToServer(path.GetString()!))];
             }
             else if (call.Name == "take_screenshot_sequence" && content.TryGetProperty("manifestPath", out var manifest))
             {
@@ -75,29 +75,45 @@ internal static class ScreenshotImageFilter
             : Enumerable.Range(0, MaxSequenceFrames)
                 .Select(i => frames[(int)Math.Round(i * (frames.Count - 1) / (double)(MaxSequenceFrames - 1))])
                 .ToList();
-        return shown.SelectMany(frame => new[]
-        {
-            new TextContentBlock { Text = $"Frame {frame.Index}, {frame.ElapsedMs} ms:" },
+        return shown.SelectMany(frame => new ContentBlock[] { new TextContentBlock { Text = $"Frame {frame.Index}, {frame.ElapsedMs} ms:" } }
             // The manifest has the paths of the client.
-            CreateContent(ClientPathMap.Current.ToServer(frame.Path), MaxSequenceEdge)
-        });
+            .Concat(CreateContent(ClientPathMap.Current.ToServer(frame.Path), MaxSequenceEdge)));
     }
 
-    /// <summary>Returns the picture, or a text that says why it is missing.</summary>
-    internal static ContentBlock CreateContent(string path, int maxEdge = MaxEdge)
+    /// <summary>
+    /// Returns the picture, or a text that says why it is missing. A smaller picture comes after a text with the
+    /// scale, because points in the picture are not the points of the screenshot, which other tools use.
+    /// </summary>
+    internal static IReadOnlyList<ContentBlock> CreateContent(string path, int maxEdge = MaxEdge)
     {
         try
         {
-            return CreateImage(path, maxEdge);
+            var (image, width, height, originalWidth, originalHeight) = CreateImage(path, maxEdge);
+            if (width == originalWidth && height == originalHeight)
+            {
+                return [image];
+            }
+
+            var factor = (double)originalWidth / width;
+            return
+            [
+                new TextContentBlock
+                {
+                    Text = string.Create(
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        $"The picture is {width}x{height} pixels, scaled down from the {originalWidth}x{originalHeight} screenshot. Multiply a point in the picture by {factor:0.###} to get the point in the screenshot.")
+                },
+                image
+            ];
         }
         // GDI+ reports a file that is not a picture as OutOfMemoryException.
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException or ArgumentException or OutOfMemoryException)
         {
-            return new TextContentBlock { Text = $"The result does not contain the picture, because the server could not read the screenshot file: {ex.Message}" };
+            return [new TextContentBlock { Text = $"The result does not contain the picture, because the server could not read the screenshot file: {ex.Message}" }];
         }
     }
 
-    internal static ImageContentBlock CreateImage(string path, int maxEdge = MaxEdge)
+    internal static (ImageContentBlock Image, int Width, int Height, int OriginalWidth, int OriginalHeight) CreateImage(string path, int maxEdge = MaxEdge)
     {
         using var original = Image.FromFile(path);
         var scale = Math.Min(1, (double)maxEdge / Math.Max(original.Width, original.Height));
@@ -111,6 +127,6 @@ internal static class ScreenshotImageFilter
 
         using var stream = new MemoryStream();
         scaled.Save(stream, ImageFormat.Png);
-        return ImageContentBlock.FromBytes(stream.ToArray(), "image/png");
+        return (ImageContentBlock.FromBytes(stream.ToArray(), "image/png"), scaled.Width, scaled.Height, original.Width, original.Height);
     }
 }
