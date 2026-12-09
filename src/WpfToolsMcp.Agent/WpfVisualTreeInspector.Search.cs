@@ -45,7 +45,7 @@ internal static partial class WpfVisualTreeInspector
             }
 
             yield return (current, path);
-            foreach (var child in GetChildPaths(GetChildrenWpf(current, treeService, visibleOnly, includeOffViewport, viewportBounds), path))
+            foreach (var child in GetChildPaths(GetNamedChildrenWpf(current, treeService, visibleOnly, includeOffViewport, viewportBounds), path))
             {
                 stack.Push(child);
             }
@@ -55,13 +55,36 @@ internal static partial class WpfVisualTreeInspector
     private static bool IsSearchTimeOver(long started) => Stopwatch.GetElapsedTime(started) > SearchTimeLimit;
 
     /// <summary>Returns the children from last to first, the order in which a stack needs them.</summary>
-    private static IEnumerable<(DependencyObject Element, TreePath Path)> GetChildPaths(DependencyObject[] children, TreePath parent)
+    private static IEnumerable<(DependencyObject Element, TreePath Path)> GetChildPaths(NamedChild[] children, TreePath parent)
     {
-        var siblings = new Siblings(children);
         for (var i = children.Length - 1; i >= 0; i--)
         {
-            yield return (children[i], new TreePath(parent, siblings, i));
+            yield return (children[i].Element, new TreePath(parent, children[i]));
         }
+    }
+
+    /// <summary>
+    /// Returns the children that the filter accepts. The XPath index counts all the children, so that an
+    /// element has the same XPath in all tools, also when its siblings are hidden or shown.
+    /// </summary>
+    private static NamedChild[] GetNamedChildrenWpf(
+        DependencyObject parent,
+        VisualTreeService treeService,
+        bool visibleOnly,
+        bool includeOffViewport,
+        ContractRect? viewportBounds)
+    {
+        var all = GetChildrenWpf(parent, treeService, visibleOnly: false, includeOffViewport: true, viewportBounds: null);
+        var siblings = new Siblings(all);
+        return all
+            .Select((element, index) => new NamedChild(element, siblings, index))
+            .Where(child => !visibleOnly || ShouldIncludeWpfElement(child.Element, visibleOnly: true, includeOffViewport, viewportBounds))
+            .ToArray();
+    }
+
+    private sealed record NamedChild(DependencyObject Element, Siblings Siblings, int Index)
+    {
+        public string Segment => Siblings.GetSegment(Index);
     }
 
     /// <summary>
@@ -71,20 +94,18 @@ internal static partial class WpfVisualTreeInspector
     private sealed class TreePath
     {
         private readonly TreePath? _parent;
-        private readonly Siblings? _siblings;
-        private readonly int _index;
+        private readonly NamedChild? _child;
         private string? _text;
 
         public TreePath(string text) => _text = text;
 
-        public TreePath(TreePath parent, Siblings siblings, int index)
+        public TreePath(TreePath parent, NamedChild child)
         {
             _parent = parent;
-            _siblings = siblings;
-            _index = index;
+            _child = child;
         }
 
-        public override string ToString() => _text ??= $"{_parent}/{_siblings!.GetSegment(_index)}";
+        public override string ToString() => _text ??= $"{_parent}/{_child!.Segment}";
     }
 
     private sealed class Siblings(DependencyObject[] elements)

@@ -20,7 +20,8 @@ The script:
    with the key, a desktop that stays awake and unlocked, and optionally
    automatic logon and no automatic updates.
    - Hyper-V: the script runs it in the VM over PowerShell Direct. This needs
-     an elevated PowerShell on the host.
+     an elevated PowerShell on the host, or an account in the group "Hyper-V
+     Administrators".
    - Remote: if SSH with the key does not work yet, the script shows the
      command to run on the machine, and stops.
    Use -SkipInitialize if you prepared the machine yourself.
@@ -63,11 +64,8 @@ if ((Test-Path -LiteralPath $infoPath) -and (Read-QaMachineInfo $Name).kind -eq 
 }
 
 if ($kind -eq 'hyperv') {
-    Assert-HyperVModule
+    Assert-HyperVAccess
     $null = Get-VM -Name $HyperVVmName -ErrorAction Stop
-    if (-not $SkipInitialize -and -not (Test-QaElevated)) {
-        throw 'PowerShell Direct needs an elevated PowerShell on the host. Run this script as administrator, or run guest/Initialize-QaMachine.ps1 in the VM yourself and use -SkipInitialize.'
-    }
 }
 
 if (-not $Credential) {

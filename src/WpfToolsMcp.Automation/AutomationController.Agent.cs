@@ -99,11 +99,12 @@ public sealed partial class AutomationController
         ElementLocator? RecoveryLocator,
         ElementHandle? Handle);
 
-    private WpfAgentTarget PrepareWpfAgentTarget(
+    private async Task<WpfAgentTarget> PrepareWpfAgentTargetAsync(
         string toolName,
         ElementLocator? locator,
         string? elementId,
-        long? windowHandle)
+        long? windowHandle,
+        CancellationToken cancellationToken)
     {
         var hasLocator = locator is not null;
         var hasElementId = !string.IsNullOrWhiteSpace(elementId);
@@ -119,14 +120,15 @@ public sealed partial class AutomationController
 
         var id = elementId!.Trim();
         var handle = RequireHandle(id);
-        if (handle.Backend != InspectionBackend.Wpf)
-        {
-            throw new InvalidOperationException($"elementId '{id}' is not a WPF handle.");
-        }
-
         if (windowHandle is long requestedHandle && requestedHandle != handle.WindowHandle)
         {
             throw new ArgumentException("windowHandle does not match the elementId window.");
+        }
+
+        if (handle.Backend != InspectionBackend.Wpf)
+        {
+            id = await GetWpfElementIdAsync(id, handle, cancellationToken).ConfigureAwait(false);
+            handle = RequireHandle(id);
         }
 
         var recoveryLocator = CreateWpfHandleRecoveryLocator(handle);
@@ -136,6 +138,29 @@ public sealed partial class AutomationController
         }
 
         return new WpfAgentTarget(handle.WindowHandle, recoveryLocator, null, id, null, handle);
+    }
+
+    /// <summary>Finds the WPF element of a UI Automation element, so that WPF tools accept its ID.</summary>
+    private async Task<string> GetWpfElementIdAsync(string elementId, ElementHandle handle, CancellationToken cancellationToken)
+    {
+        const int maxNodes = 10_000;
+        var automation = EnsureAutomation();
+        var window = FindWindowByHandle(EnsureAttached(), automation, handle.WindowHandle);
+        var element = ResolveUiaElementById(
+            window,
+            automation.TreeWalkerFactory.GetRawViewWalker(),
+            elementId,
+            out var xpath,
+            UiaHandleResolutionMode.RequireRegisteredIdentity);
+        var mapping = await MapUiaOriginToWpfAsync(
+            window,
+            CreateUiaLocatorIdentity(element, xpath, flaUiXPath: ""),
+            maxNodes,
+            cancellationToken).ConfigureAwait(false);
+        return mapping.Wpf?.ElementId
+            ?? throw new InvalidOperationException(
+                $"wpf_element_unavailable: '{elementId}' is a UI Automation element, and no single WPF element matches it. "
+                + "Find the element with a WPF locator, for example its automationId.");
     }
 
     private static bool IsWpfAgentStaleOrNotFound(Exception ex)
@@ -581,11 +606,12 @@ public sealed partial class AutomationController
         var trace = BeginTraceSpan("observe_state_start");
         try
         {
-            var target = PrepareWpfAgentTarget(
+            var target = await PrepareWpfAgentTargetAsync(
                 "subscribe_property_changes",
                 request.Locator,
                 request.ElementId,
-                request.WindowHandle);
+                request.WindowHandle,
+                cancellationToken).ConfigureAwait(false);
             var processId = EnsureAttached().ProcessId;
             var client = await EnsureAgentConnectedAsync(cancellationToken).ConfigureAwait(false);
             var effectiveRequest = request with
@@ -764,7 +790,7 @@ public sealed partial class AutomationController
         var trace = BeginTraceSpan("get_binding_info");
         try
         {
-        var target = PrepareWpfAgentTarget("get_binding_info", locator, elementId, windowHandle);
+        var target = await PrepareWpfAgentTargetAsync("get_binding_info", locator, elementId, windowHandle, cancellationToken).ConfigureAwait(false);
 
         var client = await EnsureAgentConnectedAsync(cancellationToken);
         EnsureInspectionResponseMetadataCapability(GetAgentCapabilities(client));
@@ -966,7 +992,7 @@ public sealed partial class AutomationController
         var trace = BeginTraceSpan("get_data_context");
         try
         {
-        var target = PrepareWpfAgentTarget("get_data_context", locator, elementId, windowHandle);
+        var target = await PrepareWpfAgentTargetAsync("get_data_context", locator, elementId, windowHandle, cancellationToken).ConfigureAwait(false);
 
         var client = await EnsureAgentConnectedAsync(cancellationToken);
         var capabilities = GetAgentCapabilities(client);
@@ -1038,7 +1064,7 @@ public sealed partial class AutomationController
         var trace = BeginTraceSpan("get_computed_properties");
         try
         {
-        var target = PrepareWpfAgentTarget("get_computed_properties", locator, elementId, windowHandle);
+        var target = await PrepareWpfAgentTargetAsync("get_computed_properties", locator, elementId, windowHandle, cancellationToken).ConfigureAwait(false);
 
         var client = await EnsureAgentConnectedAsync(cancellationToken);
         var capabilities = GetAgentCapabilities(client);
@@ -1150,13 +1176,17 @@ public sealed partial class AutomationController
             var normalizedPropertyNames = NormalizeDistinctBatchValues(propertyNames, nameof(propertyNames));
             var appliedMaxElements = Math.Clamp(maxElements, 1, ComputedPropertiesBatchLimits.MaxElements);
             var selectedPublicElementIds = publicElementIds.Take(appliedMaxElements).ToArray();
-            var handles = selectedPublicElementIds.Select(RequireHandle).ToArray();
-            if (handles.Any(handle => handle.Backend != InspectionBackend.Wpf))
+            for (var i = 0; i < selectedPublicElementIds.Length; i++)
             {
-                throw new InvalidOperationException(
-                    "get_computed_properties_batch requires WPF element IDs from find_elements or resolve_element.");
+                var id = selectedPublicElementIds[i];
+                var source = RequireHandle(id);
+                if (source.Backend != InspectionBackend.Wpf)
+                {
+                    selectedPublicElementIds[i] = await GetWpfElementIdAsync(id, source, cancellationToken).ConfigureAwait(false);
+                }
             }
 
+            var handles = selectedPublicElementIds.Select(RequireHandle).ToArray();
             var effectiveWindowHandle = handles[0].WindowHandle;
             if (handles.Any(handle => handle.WindowHandle != effectiveWindowHandle))
             {
@@ -1377,7 +1407,7 @@ public sealed partial class AutomationController
         var trace = BeginTraceSpan("get_layout_context");
         try
         {
-        var target = PrepareWpfAgentTarget("get_layout_context", locator, elementId, windowHandle);
+        var target = await PrepareWpfAgentTargetAsync("get_layout_context", locator, elementId, windowHandle, cancellationToken).ConfigureAwait(false);
 
         var client = await EnsureAgentConnectedAsync(cancellationToken);
         var capabilities = GetAgentCapabilities(client);
@@ -1445,7 +1475,7 @@ public sealed partial class AutomationController
         var trace = BeginTraceSpan("get_style_chain");
         try
         {
-        var target = PrepareWpfAgentTarget("get_style_chain", locator, elementId, windowHandle);
+        var target = await PrepareWpfAgentTargetAsync("get_style_chain", locator, elementId, windowHandle, cancellationToken).ConfigureAwait(false);
 
         var client = await EnsureAgentConnectedAsync(cancellationToken);
         EnsureInspectionResponseMetadataCapability(GetAgentCapabilities(client));
@@ -1502,7 +1532,7 @@ public sealed partial class AutomationController
         var trace = BeginTraceSpan("get_template_info");
         try
         {
-        var target = PrepareWpfAgentTarget("get_template_info", locator, elementId, windowHandle);
+        var target = await PrepareWpfAgentTargetAsync("get_template_info", locator, elementId, windowHandle, cancellationToken).ConfigureAwait(false);
 
         var client = await EnsureAgentConnectedAsync(cancellationToken);
         EnsureInspectionResponseMetadataCapability(GetAgentCapabilities(client));
@@ -2175,7 +2205,7 @@ public sealed partial class AutomationController
         }
 
         return failure is null
-            ? "backend=auto: WPF agent not connected; used UIA."
+            ? "backend=auto: WPF agent not connected; used UIA. inject_agent connects it."
             : $"backend=auto: WPF backend unavailable ({failure.Code} at {failure.Stage}); used UIA.";
     }
 

@@ -156,10 +156,10 @@ internal static partial class WpfVisualTreeInspector
                 }
             }
 
-            DependencyObject[] rawChildren;
+            NamedChild[] rawChildren;
             try
             {
-                rawChildren = GetChildrenWpf(
+                rawChildren = GetNamedChildrenWpf(
                     current,
                     treeService,
                     request.VisibleOnly,

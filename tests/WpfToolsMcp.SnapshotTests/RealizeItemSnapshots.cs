@@ -114,8 +114,7 @@ public sealed class RealizeItemSnapshots
                 new Dictionary<string, object?>
                 {
                     ["sessionId"] = _sessionId,
-                    ["elementId"] = elementId,
-                    ["backend"] = InspectionBackend.Uia
+                    ["elementId"] = elementId
                 });
             var selected = await _mcp.CallToolAsync<SelectItemResponse>(
                 "select_item",

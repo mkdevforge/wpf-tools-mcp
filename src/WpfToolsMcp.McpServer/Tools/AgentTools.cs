@@ -8,7 +8,7 @@ namespace WpfToolsMcp.McpServer.Tools;
 [McpServerToolType]
 public static class AgentTools
 {
-    [McpServerTool(Name = "inject_agent", UseStructuredContent = true), Description("Inject the WPF Tools MCP in-process inspection agent (Snoop-based) into the attached application.")]
+    [McpServerTool(Name = "inject_agent", UseStructuredContent = true), Description("Inject the WPF Tools MCP in-process inspection agent (Snoop-based) into the attached application. Interaction tools and WPF-only tools do this on first use. With backend=auto, the tree, search, and screenshot tools of the diagnostics profile use UI Automation until then.")]
     public static Task<InjectAgentResponse> InjectAgent(
         SessionManager sessions,
         [Description("Session ID")] string sessionId,
@@ -165,7 +165,7 @@ public static class AgentTools
         [Description("Element ID (from resolve_element / find_elements)")] string? elementId = null,
         [Description("Native window handle")] long? windowHandle = null,
         [Description("Serialization mode (summary|full)")] DataContextMode mode = DataContextMode.Summary,
-        [Description("Maximum object graph depth")] int maxDepth = 2,
+        [Description("Maximum object graph depth. In summary mode, 3 also shows the simple values of nested objects")] int maxDepth = 2,
         [Description("Maximum properties per object")] int maxPropertiesPerObject = 50,
         [Description("Maximum string length")] int maxStringLength = 2000,
         [Description("Include null values")] bool includeNulls = false,

@@ -20,6 +20,7 @@ public static class TraceTools
         [Description("Maximum observed focus steps (clamped to 1-100; default 20)")] int maxSteps = 20,
         [Description("Attempt best-effort restoration of the focus held before any optional start target was focused")]
         bool restoreFocus = false,
+        [Description("Return the steps as text in 'outline', one short line per step, instead of JSON")] bool outline = false,
         [Description("Optional physical interaction policy; used only in Physical mode")] InteractionPolicy? interactionPolicy = null,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
@@ -36,7 +37,11 @@ public static class TraceTools
                 restoreFocus,
                 sessions.ResolveInteractionPolicy(sessionId, interactionPolicy));
             return automation.RunExclusiveAsync(
-                () => automation.TraceKeyboardNavigationAsync(request, cancellationToken),
+                async () =>
+                {
+                    var trace = await automation.TraceKeyboardNavigationAsync(request, cancellationToken).ConfigureAwait(false);
+                    return outline ? KeyboardNavigationOutline.ToOutline(trace) : trace;
+                },
                 cancellationToken);
         });
 

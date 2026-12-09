@@ -531,7 +531,7 @@ public static class CoreWpfDiagnosticsTools
         [Description("Element locator")] CoreElementLocator? locator = null,
         [Description("Element ID")] string? elementId = null,
         [Description("Optional native window handle")] long? windowHandle = null,
-        [Description("Maximum object graph depth")] int maxDepth = 2,
+        [Description("Maximum object graph depth; 3 also shows the simple values of nested objects")] int maxDepth = 2,
         [Description("Optional root property allowlist")] string[]? properties = null,
         [Description("Optional dotted property paths; at most 32 paths and maxDepth segments per path")] string[]? propertyPaths = null,
         CancellationToken cancellationToken = default) =>
@@ -792,7 +792,7 @@ public static class CoreInteractionTools
         [Description("Session ID")] string sessionId,
         [Description("Container locator")] CoreElementLocator? locator = null,
         [Description("Container elementId")] string? elementId = null,
-        [Description("Item text")] string? text = null,
+        [Description("Item text. An exact match comes first, then a match in another letter case. Fails with item_not_found and the item texts.")] string? text = null,
         [Description("Item index")] int? index = null,
         [Description("Interaction policy override")] InteractionPolicy? interactionPolicy = null,
         CancellationToken cancellationToken = default) =>
@@ -810,6 +810,27 @@ public static class CoreInteractionTools
                         ElementId: elementId,
                         InteractionPolicy: sessions.ResolveInteractionPolicy(sessionId, interactionPolicy)),
                     cancellationToken),
+                cancellationToken);
+        });
+
+    [McpServerTool(Name = "list_items", UseStructuredContent = true), Description("List the items of a combo box, list, tab control or tree, with the index and text that select_item uses. Opens a closed combo box for a moment and can scroll a list.")]
+    public static Task<ListItemsResponse> ListItems(
+        SessionManager sessions,
+        [Description("Session ID")] string sessionId,
+        [Description("Container locator")] CoreElementLocator? locator = null,
+        [Description("Container elementId")] string? elementId = null,
+        [Description("Maximum number of items (1 to 1000)")] int maxItems = 100,
+        CancellationToken cancellationToken = default) =>
+        McpToolErrors.RunAsync(() =>
+        {
+            var (automation, effectiveWindowHandle) = sessions.GetController(sessionId);
+            return automation.RunExclusiveAsync(
+                () => automation.ListItemsAsync(
+                    locator?.ToElementLocator(),
+                    elementId,
+                    string.IsNullOrWhiteSpace(elementId) ? effectiveWindowHandle : null,
+                    maxItems,
+                    cancellationToken: cancellationToken),
                 cancellationToken);
         });
 

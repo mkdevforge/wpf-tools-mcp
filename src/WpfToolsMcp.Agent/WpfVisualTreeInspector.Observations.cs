@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -509,9 +510,13 @@ internal static partial class WpfVisualTreeInspector
                     comparisonValue = scalar.ToJsonString();
                     break;
                 default:
-                    return CreateSnapshot(new ObserveStateValue(
-                        ObserveStateValueState.Unavailable,
-                        ValueType: typeName));
+                    // The number shows a change to another object of the same type.
+                    comparisonValue = TruncateObservationText(
+                        type.IsValueType ? $"{value}" : $"{value} #{RuntimeHelpers.GetHashCode(value):x}",
+                        maxLength,
+                        out truncated);
+                    scalar = JsonValue.Create((string)comparisonValue);
+                    break;
             }
 
             return CreateSnapshot(new ObserveStateValue(

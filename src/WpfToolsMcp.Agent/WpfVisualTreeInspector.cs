@@ -360,7 +360,8 @@ internal static partial class WpfVisualTreeInspector
 
         public void MarkTruncated(string reason)
         {
-            if (Truncated)
+            // The depth is the weakest reason. The other limits can also hide elements above it.
+            if (Truncated && TruncatedReason != "depth")
             {
                 return;
             }
@@ -442,7 +443,7 @@ internal static partial class WpfVisualTreeInspector
         // Reserve a slot so maxNodes is enforced during recursion.
         context.ReturnedNodes++;
 
-        var rawChildren = GetChildrenWpf(element, context.TreeService, context.VisibleOnly, context.IncludeOffViewport, context.ViewportBounds);
+        var rawChildren = GetNamedChildrenWpf(element, context.TreeService, context.VisibleOnly, context.IncludeOffViewport, context.ViewportBounds);
         var childrenCount = rawChildren.Length;
 
         var children = Array.Empty<TreeNode>();
@@ -456,6 +457,10 @@ internal static partial class WpfVisualTreeInspector
             {
                 context.MarkTruncated("maxNodes");
             }
+        }
+        else if (childrenCount > 0)
+        {
+            context.MarkTruncated("depth");
         }
 
         var isInteractive = IsInteractiveWpf(element, context.InteractiveMode);
@@ -519,7 +524,7 @@ internal static partial class WpfVisualTreeInspector
     }
 
     private static TreeNode[] BuildWpfChildren(
-        DependencyObject[] rawChildren,
+        NamedChild[] rawChildren,
         string parentXPath,
         int remainingDepth,
         WpfTreeBuildContext context)
@@ -529,12 +534,6 @@ internal static partial class WpfVisualTreeInspector
             return [];
         }
 
-        var labels = rawChildren.Select(GetXPathLabel).ToArray();
-        var countsByLabel = labels
-            .GroupBy(l => l, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
-
-        var runningIndexByLabel = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var nodes = new List<TreeNode>(rawChildren.Length);
 
         for (var i = 0; i < rawChildren.Length; i++)
@@ -548,17 +547,8 @@ internal static partial class WpfVisualTreeInspector
             }
 
             var child = rawChildren[i];
-            var label = labels[i];
-
-            runningIndexByLabel.TryGetValue(label, out var currentIndex);
-            currentIndex++;
-            runningIndexByLabel[label] = currentIndex;
-
-            var includeIndex = countsByLabel[label] > 1;
-            var segment = includeIndex ? $"{label}[{currentIndex}]" : label;
-            var childXPath = $"{parentXPath}/{segment}";
-
-            var node = BuildWpfTreeNode(child, childXPath, remainingDepth, isRoot: false, context);
+            var childXPath = $"{parentXPath}/{child.Segment}";
+            var node = BuildWpfTreeNode(child.Element, childXPath, remainingDepth, isRoot: false, context);
             if (node is not null)
             {
                 nodes.Add(node);
@@ -678,7 +668,13 @@ internal static partial class WpfVisualTreeInspector
             cancellationToken.ThrowIfCancellationRequested();
 
             var segment = segments[i];
-            var rawChildren = GetChildrenWpf(current, treeService, visibleOnly, includeOffViewport: true, viewportBounds: null);
+            // An index counts all the children. Without an index, hidden children do not make the segment ambiguous.
+            var rawChildren = GetChildrenWpf(
+                current,
+                treeService,
+                visibleOnly && segment.OneBasedIndex is null,
+                includeOffViewport: true,
+                viewportBounds: null);
             var matching = rawChildren
                 .Where(c => string.Equals(GetXPathLabel(c), segment.TypeName, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
@@ -703,14 +699,24 @@ internal static partial class WpfVisualTreeInspector
                 }
 
                 current = matching[index - 1];
+                if (visibleOnly && !IsVisibleWpf(current))
+                {
+                    throw new InvalidOperationException(
+                        $"XPath segment '{segment.TypeName}[{index}]' did not match any children under '{normalized}' that are visible.");
+                }
+
                 continue;
             }
 
             if (matching.Length > 1)
             {
+                var sameType = GetChildrenWpf(current, treeService, visibleOnly: false, includeOffViewport: true, viewportBounds: null)
+                    .Where(c => string.Equals(GetXPathLabel(c), segment.TypeName, StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+                var rawIndexes = matching.Select(match => Array.IndexOf(sameType, match) + 1).ToArray();
                 throw new InvalidOperationException(
                     $"XPath segment '{segment.TypeName}' is ambiguous (found {matching.Length}). "
-                    + $"Use one of: {DescribeXPathMatches(normalized, segments, i, matching)}.");
+                    + $"Use one of: {DescribeXPathMatches(normalized, segments, i, matching, rawIndexes)}.");
             }
 
             current = matching[0];
@@ -724,20 +730,46 @@ internal static partial class WpfVisualTreeInspector
         string xpath,
         XPathSegment[] segments,
         int segmentIndex,
-        DependencyObject[] matches)
+        DependencyObject[] matches,
+        int[] oneBasedIndexes)
     {
         const int maxMatches = 5;
         var parts = xpath.Split('/', StringSplitOptions.RemoveEmptyEntries);
         var choices = matches.Take(maxMatches).Select((match, index) =>
         {
             var choice = "/" + string.Join('/', parts
-                .Select((part, i) => i == segmentIndex ? $"{segments[segmentIndex].TypeName}[{index + 1}]" : part));
-            var label = match is FrameworkElement element
-                ? new[] { AutomationProperties.GetAutomationId(element), element.Name, (element as TextBlock)?.Text }.FirstOrDefault(text => !string.IsNullOrEmpty(text))
-                : null;
-            return label is null ? choice : $"{choice} (\"{(label.Length <= 40 ? label : label[..40] + "...")}\")";
+                .Select((part, i) => i == segmentIndex ? $"{segments[segmentIndex].TypeName}[{oneBasedIndexes[index]}]" : part));
+            return choice + DescribeLabel(match);
         });
         return string.Join(", ", choices) + (matches.Length > maxMatches ? $", and {matches.Length - maxMatches} more" : "");
+    }
+
+    /// <summary>Lists the elements with the index that selects each of them.</summary>
+    private static string DescribeLocatorMatches(IReadOnlyList<(DependencyObject Element, string XPath)> ordered)
+    {
+        const int maxMatches = 5;
+        var choices = ordered.Take(maxMatches).Select((match, index) =>
+        {
+            var bounds = GetVisibleRank(match.Element) == 0 ? GetBoundsWpf(match.Element) : null;
+            var place = bounds is null ? "not visible" : $"at {bounds.X},{bounds.Y} {bounds.Width}x{bounds.Height}";
+            return $"[{index}] {match.Element.GetType().Name}{DescribeLabel(match.Element)} {place}";
+        });
+        return string.Join(", ", choices) + (ordered.Count > maxMatches ? $", and {ordered.Count - maxMatches} more" : "");
+    }
+
+    private static string DescribeLabel(DependencyObject item)
+    {
+        var label = item is FrameworkElement element
+            ? new[]
+            {
+                AutomationProperties.GetAutomationId(element),
+                element.Name,
+                AutomationProperties.GetName(element),
+                (element as TextBlock)?.Text,
+                (element as ContentControl)?.Content as string
+            }.FirstOrDefault(text => !string.IsNullOrEmpty(text))
+            : null;
+        return label is null ? "" : $" (\"{(label.Length <= 40 ? label : label[..40] + "...")}\")";
     }
 
     private static string NormalizeXPath(string xpath)
@@ -1594,7 +1626,7 @@ internal static partial class WpfVisualTreeInspector
             }
 
             foreach (var child in GetChildPaths(
-                         GetChildrenWpf(current, treeService, request.VisibleOnly, request.IncludeOffViewport, viewportBounds),
+                         GetNamedChildrenWpf(current, treeService, request.VisibleOnly, request.IncludeOffViewport, viewportBounds),
                          path))
             {
                 stack.Push(child);
@@ -1654,7 +1686,7 @@ internal static partial class WpfVisualTreeInspector
         {
             throw AgentToolError.Mark(
                 new WpfLocatorAmbiguousException(
-                    $"Locator is ambiguous (found {matches.Count}). Provide 'index' to disambiguate.",
+                    $"Locator is ambiguous (found {matches.Count}). Provide 'index' to disambiguate. Choices: {DescribeLocatorMatches(ordered)}.",
                     ordered),
                 "wpf_resolve:ambiguous");
         }
@@ -3086,7 +3118,12 @@ internal static partial class WpfVisualTreeInspector
                 return false;
             }
 
-            var rawChildren = GetChildrenWpf(parent, treeService, visibleOnly, includeOffViewport: true, viewportBounds: null);
+            if (visibleOnly && !IsVisibleWpf(current))
+            {
+                return false;
+            }
+
+            var rawChildren = GetChildrenWpf(parent, treeService, visibleOnly: false, includeOffViewport: true, viewportBounds: null);
             var label = GetXPathLabel(current);
 
             var matching = 0;
@@ -3699,7 +3736,7 @@ internal static partial class WpfVisualTreeInspector
             discoveredErrors += discovery.DiscoveredErrors;
             propertyInspectionComplete &= discovery.InspectionComplete;
 
-            var rawChildren = GetChildrenWpf(current, treeService, visibleOnly, includeOffViewport: true, viewportBounds: null);
+            var rawChildren = GetNamedChildrenWpf(current, treeService, visibleOnly, includeOffViewport: true, viewportBounds: null);
             if (rawChildren.Length == 0)
             {
                 continue;
@@ -4975,7 +5012,22 @@ internal static partial class WpfVisualTreeInspector
                 continue;
             }
 
-            // Summary mode: don't explode object graphs. Represent complex values by type name unless explicitly allowed by recursion depth.
+            // The default depth of 2 keeps the result short. A nested object lists only simple values.
+            if (allowList is null && remainingDepth > 2 && propertyValue is not IEnumerable)
+            {
+                json[property.Name] = SerializeDataContextValueSummary(
+                    propertyValue,
+                    options,
+                    remainingDepth - 1,
+                    visited,
+                    truncation,
+                    warnings,
+                    isRoot: false,
+                    cancellationToken);
+                propCount++;
+                continue;
+            }
+
             var typeName = propertyValue.GetType().FullName ?? propertyValue.GetType().Name;
             json[property.Name] = JsonValue.Create(
                 allowList is null && propertyValue is ICollection collection

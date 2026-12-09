@@ -107,7 +107,8 @@ Use an existing Windows 10 or 11 machine, such as a Hyper-V VM with a GPU or a
 test machine on your network. The QA user must be a local administrator.
 Because the server drives that user's desktop, dedicate the account to QA.
 
-For a Hyper-V VM on the same host, run in an elevated PowerShell:
+For a Hyper-V VM on the same host, run in an elevated PowerShell or with an
+account in the Hyper-V Administrators group:
 
 ```powershell
 ./scripts/vm/Register-WpfQaMachine.ps1 -HyperVVmName 'QA Win11' -Name wpf-qa-hv -AutoLogon

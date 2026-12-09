@@ -144,7 +144,7 @@ The `core` profile includes:
 | Server environment | `get_server_environment` |
 | Inspection | `get_visual_tree`, `find_elements`, `resolve_element`, `get_element_properties`, `get_uia_locators`, `get_uia_tree`, `capture_diagnostic_snapshot` |
 | WPF details | `get_binding_info`, `get_command_info`, `get_binding_errors`, `get_validation_errors`, `get_data_context`, `get_computed_properties`, `get_computed_properties_batch`, `get_layout_context` |
-| Interaction | `click_element`, `invoke`, `type_text`, `send_keys`, `set_value`, `select_item`, `realize_item`, `scroll_to_element`, `drag`, `wait_for` |
+| Interaction | `click_element`, `invoke`, `type_text`, `send_keys`, `set_value`, `list_items`, `select_item`, `realize_item`, `scroll_to_element`, `hover`, `mouse_wheel`, `drag`, `wait_for` |
 
 The `diagnostics` profile adds:
 

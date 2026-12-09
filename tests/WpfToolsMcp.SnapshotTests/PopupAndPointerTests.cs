@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using ModelContextProtocol.Protocol;
 using NUnit.Framework;
 using WpfToolsMcp.Contracts;
 
@@ -49,11 +50,7 @@ public sealed class PopupAndPointerTests
     public async Task An_open_menu_is_visible_and_takes_keys()
     {
         _ = await Call<ClickElementResponse>("click_element", new() { ["locator"] = Id("FileMenu") });
-        if (await ReadText("MenuStatus") != "open")
-        {
-            var bounds = (await Call<PointerResponse>("hover", new() { ["locator"] = Id("FileMenu"), ["dwellMs"] = 0 }));
-            Assert.Fail($"The menu did not open at {bounds.XScreen}, {bounds.YScreen}.");
-        }
+        await WaitForText("MenuStatus", "open");
 
         var windows = await Call<ListWindowsResponse>("list_windows");
         var screenshot = await Call<TakeScreenshotResponse>("take_screenshot");
@@ -64,16 +61,135 @@ public sealed class PopupAndPointerTests
         });
 
         _ = await Call<JsonObject>("send_keys", new() { ["sequence"] = new[] { new { key = "ArrowDown" } } });
-        Assert.That(await ReadText("MenuStatus"), Is.EqualTo("open"));
+        await WaitForText("MenuStatus", "open");
         _ = await Call<JsonObject>("send_keys", new() { ["sequence"] = new[] { new { key = "Escape" } } });
-        Assert.That(await ReadText("MenuStatus"), Is.EqualTo("closed"));
+        await WaitForText("MenuStatus", "closed");
     }
 
     [Test]
     public async Task Selecting_an_item_closes_the_drop_down_list()
     {
         _ = await Call<JsonObject>("select_item", new() { ["locator"] = Id("Combo"), ["text"] = "Two" });
-        Assert.That(await ReadText("ComboStatus"), Is.EqualTo("Two open=False"));
+        await WaitForText("ComboStatus", "Two open=False");
+    }
+
+    [Test]
+    public async Task Selecting_an_item_also_closes_a_list_that_was_open()
+    {
+        _ = await Call<JsonObject>("send_keys", new() { ["locator"] = Id("Combo"), ["sequence"] = new[] { new { key = "F4" } } });
+        await WaitForText("ComboStatus", " open=True");
+        var selected = await Call<SelectItemResponse>("select_item", new() { ["locator"] = Id("Combo"), ["text"] = "three" });
+        Assert.That(selected.SelectedText, Is.EqualTo("Three"));
+        await WaitForText("ComboStatus", "Three open=False");
+    }
+
+    [Test]
+    public async Task A_missing_item_is_an_error_with_the_list_of_items()
+    {
+        _ = await Call<JsonObject>("select_item", new() { ["locator"] = Id("Combo"), ["index"] = 0 });
+        var text = await CallError("select_item", new() { ["locator"] = Id("Combo"), ["text"] = "Four" });
+        var index = await CallError("select_item", new() { ["locator"] = Id("Combo"), ["index"] = 3 });
+        Assert.Multiple(() =>
+        {
+            Assert.That(text, Is.EqualTo("item_not_found: No item has the text \"Four\". Number of items: 3. Items: \"One\", \"Two\", \"Three\"."));
+            Assert.That(index, Is.EqualTo("item_not_found: No item has the index 3. Number of items: 3."));
+        });
+        await WaitForText("ComboStatus", "One open=False");
+
+        var items = await Call<ListItemsResponse>("list_items", new() { ["locator"] = Id("Combo") });
+        Assert.That(items.Items, Is.EqualTo(new ListedItem[] { new(0, "One", true), new(1, "Two", false), new(2, "Three", false) }));
+        await WaitForText("ComboStatus", "One open=False");
+    }
+
+    [Test]
+    public async Task Items_with_a_template_have_the_text_on_the_screen()
+    {
+        _ = await Call<SelectItemResponse>("select_item", new() { ["locator"] = Id("Orders"), ["text"] = "Second order" });
+        var items = await Call<ListItemsResponse>("list_items", new() { ["locator"] = Id("Orders") });
+        Assert.That(items.Items, Is.EqualTo(new ListedItem[] { new(0, "First order", false), new(1, "Second order", true) }));
+        Assert.That(await CallError("select_item", new() { ["locator"] = Id("Orders"), ["text"] = "Third" }), Does.StartWith("item_not_found:").And.Contain("\"Second order\""));
+    }
+
+    [Test]
+    public async Task The_mouse_does_not_go_to_a_clipped_element()
+    {
+        Assert.That(await CallError("hover", new() { ["locator"] = Id("ClippedButton") }), Does.StartWith("element_offscreen"));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Escape_closes_a_menu_that_the_application_opened(bool otherControlHasFocus)
+    {
+        if (otherControlHasFocus)
+        {
+            _ = await Call<JsonObject>("send_keys", new() { ["locator"] = Id("HoverTarget"), ["sequence"] = new[] { new { key = "Tab" } } });
+        }
+
+        var click = await Call<ClickElementResponse>("click_element", new() { ["locator"] = Id("ContextButton") });
+        Assert.That(click.Effects!.Semantic, Is.True);
+        await WaitForText("ContextStatus", "open");
+        _ = await Call<JsonObject>("send_keys", new() { ["sequence"] = new[] { new { key = "Escape" } } });
+        await WaitForText("ContextStatus", "closed");
+    }
+
+    [TestCase("single", false)]
+    [TestCase("double", true)]
+    public async Task A_locator_finds_an_item_of_an_open_menu(string clickType, bool mouse)
+    {
+        _ = await Call<ClickElementResponse>("click_element", new() { ["locator"] = Id("ContextButton") });
+        var click = await Call<ClickElementResponse>("click_element", new() { ["locator"] = Id("ContextItem"), ["clickType"] = clickType });
+        Assert.That(click.Effects!.MouseInput, Is.EqualTo(mouse));
+        await WaitForText("ContextStatus", "clicked");
+    }
+
+    [Test]
+    public async Task The_mouse_goes_to_a_point_that_belongs_to_the_element()
+    {
+        _ = await Call<PointerResponse>("hover", new() { ["locator"] = Id("Corner") });
+        await WaitForText("ShapeStatus", "corner");
+
+        var hover = await CallError("hover", new() { ["locator"] = Id("CoveredButton") });
+        var click = await CallError("click_element", new() { ["locator"] = Id("CoveredButton"), ["clickType"] = "right" });
+        Assert.Multiple(() =>
+        {
+            Assert.That(hover, Does.StartWith("mouse_target_occluded:").And.Contain("Border (\"Cover\")"));
+            Assert.That(click, Does.StartWith("mouse_target_occluded:").And.Contain("Border (\"Cover\")"));
+        });
+    }
+
+    [Test]
+    public async Task A_hidden_element_with_the_same_id_does_not_make_a_locator_ambiguous()
+    {
+        var wait = await Call<WaitForResponse>("wait_for", new()
+        {
+            ["locator"] = Id("Twin"),
+            ["condition"] = new { kind = "NameContains", expected = new { kind = "String", stringValue = "Visible" } }
+        });
+        var resolved = await Call<ResolveElementResponse>("resolve_element", new() { ["locator"] = Id("Twin") });
+        var properties = await Call<GetElementPropertiesResponse>("get_element_properties", new() { ["locator"] = Id("Twin") });
+        var computed = await Call<GetComputedPropertiesResponse>("get_computed_properties", new() { ["elementId"] = resolved.Element.ElementId, ["propertyNames"] = new[] { "Text" } });
+        Assert.Multiple(() =>
+        {
+            Assert.That(wait.Succeeded, Is.True);
+            Assert.That(properties.Element.Name, Is.EqualTo("Visible"));
+            // The index counts the hidden element too, so all tools give the same XPath.
+            Assert.That(resolved.Element.XPath, Does.EndWith("/TextBlock[2]"));
+            Assert.That(computed.Element.XPath, Is.EqualTo(resolved.Element.XPath));
+        });
+    }
+
+    [Test]
+    public async Task Properties_of_a_hidden_element_give_a_clear_error()
+    {
+        var error = await CallError("get_element_properties", new() { ["locator"] = Id("HiddenButton") });
+        Assert.That(error, Does.StartWith("uia_element_unavailable: The locator matches the WPF element Button \"HiddenButton\""));
+    }
+
+    [Test]
+    public async Task An_unknown_argument_is_an_error()
+    {
+        var error = await CallError("get_element_properties", new() { ["locator"] = Id("Combo"), ["backend"] = "Wpf" });
+        Assert.That(error, Does.StartWith("invalid_request:").And.Contain("get_element_properties has no argument 'backend'"));
     }
 
     [Test]
@@ -113,7 +229,7 @@ public sealed class PopupAndPointerTests
     public async Task The_diagnostics_profile_also_lists_interactive_elements_without_a_query()
     {
         await using var diagnostics = await McpTestContext.StartAsync(McpServerPaths.FindMcpServerExecutable(), toolProfile: "diagnostics");
-        var pid = (await Call<JsonObject>("list_sessions"))["sessions"]!.AsArray()[0]!["pid"]!.GetValue<int>();
+        var pid = (await _mcp.CallToolAsync<JsonObject>("list_sessions", new Dictionary<string, object?>()))["sessions"]!.AsArray()[0]!["pid"]!.GetValue<int>();
         var session = await diagnostics.CallToolAsync<AttachToAppResponse>("attach_to_app", new Dictionary<string, object?> { ["pid"] = pid });
         foreach (var backend in new[] { "Auto", "Uia" })
         {
@@ -126,10 +242,30 @@ public sealed class PopupAndPointerTests
 
     private static object Id(string automationId) => new { automationId };
 
+    /// <summary>A popup closes with an animation.</summary>
+    private async Task WaitForText(string automationId, string expected)
+    {
+        string? text = null;
+        for (var attempt = 0; attempt < 20 && text != expected; attempt++)
+        {
+            await Task.Delay(attempt == 0 ? 0 : 100);
+            text = await ReadText(automationId);
+        }
+
+        Assert.That(text, Is.EqualTo(expected), automationId);
+    }
+
     private async Task<string?> ReadText(string automationId)
     {
         var response = await Call<JsonObject>("get_computed_properties", new() { ["locator"] = Id(automationId), ["propertyNames"] = new[] { "Text" } });
         return response["properties"]!.AsArray()[0]!["value"]!.ToString();
+    }
+
+    private async Task<string> CallError(string tool, Dictionary<string, object?> arguments)
+    {
+        var result = await _mcp.CallToolResultAsync(tool, new Dictionary<string, object?>(arguments) { ["sessionId"] = _sessionId });
+        Assert.That(result.IsError, Is.True, $"{tool} must fail.");
+        return result.Content.OfType<TextContentBlock>().Single().Text;
     }
 
     private async Task<T> Call<T>(string tool, Dictionary<string, object?>? arguments = null)

@@ -38,6 +38,7 @@ public sealed class ToolProfileTests
         "hover",
         "invoke",
         "launch_app",
+        "list_items",
         "list_sessions",
         "list_windows",
         "mouse_wheel",
@@ -1093,6 +1094,7 @@ public sealed class ToolProfileTests
                 "locator",
                 "maxSteps",
                 "mode",
+                "outline",
                 "restoreFocus",
                 "sessionId",
                 "windowHandle"

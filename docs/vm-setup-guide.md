@@ -34,7 +34,7 @@ Setup uses PowerShell Direct. MCP clients use a Hyper-V socket.
 
 1. If your application needs dependencies beyond the .NET 10 Desktop and ASP.NET Core x64 runtimes, write `qa-vm-setup.ps1` using [Example `qa-vm-setup.ps1`](#example-qa-vm-setupps1).
 
-2. Run setup once in PowerShell 7.3 or later as administrator:
+2. Run setup in PowerShell 7.3 or later, the first time as administrator:
 
    ```powershell
    wpf-tools-mcp vm setup --hyper-v-vm "<VM name>" --name my-vm
@@ -48,7 +48,7 @@ Setup uses PowerShell Direct. MCP clients use a Hyper-V socket.
 
 ### Connect your MCP client
 
-MCP clients need no administrator rights.
+MCP clients need no administrator rights and no Hyper-V rights.
 
 - **Claude Code**:
 
@@ -63,39 +63,41 @@ MCP clients need no administrator rights.
 - Pass the normal path of a build on your computer to `launch_app`. `workingDirectory` must be in that folder.
 - The connection copies the folder that holds the `.exe` to the VM, including any config files with secrets in it, and skips the copy if nothing changed.
 - It refuses drive roots, the user profile, Desktop, Documents, Downloads, the temp folder itself, and folders over 4 GB.
-- Programs in the Windows and Program Files folders are not copied; the VM starts its own copy.
+- The VM starts its own copy of a program in the Windows and Program Files folders, and of a program whose path does not exist on your computer. Use the path in the VM for an application that is installed there.
 - Each changed build goes into a new folder in the VM, so files that the application writes next to its `.exe` do not carry over to the next build.
 - Screenshots, sequences, and traces come back as files on your computer, at `outputPath` if given.
 - If the server in the VM restarts, the connection recovers by itself. Application sessions do not survive: use `attach_to_app` to reconnect to an application that still runs.
 
 ### Daily commands
 
-- **Check the VM** (no administrator rights needed):
+`vm reset`, `vm restart`, `vm setup`, and `vm remove` need rights to manage Hyper-V: an elevated PowerShell, or an account in the group "Hyper-V Administrators". With the group, an agent can reset the VM between tests without a UAC prompt. `vm check` and `vm call` need neither.
+
+- **Check the VM**:
 
   ```powershell
   wpf-tools-mcp vm check --name my-vm
   ```
 
-- **Restore the `wpf-qa-clean` checkpoint** (PowerShell as administrator):
+- **Restore the `wpf-qa-clean` checkpoint**:
 
   ```powershell
   wpf-tools-mcp vm reset --name my-vm
   ```
 
-- **Restart Windows and wait for the desktop** (PowerShell as administrator; needs automatic logon or a manual logon in the VM console):
+- **Restart Windows and wait for the desktop** (needs automatic logon or a manual logon in the VM console):
 
   ```powershell
   wpf-tools-mcp vm restart --name my-vm
   ```
 
 - **Update the server**: Update `wpf-tools-mcp` on your computer, then run `wpf-tools-mcp vm setup --hyper-v-vm "<VM name>" --name my-vm` again with the same flags. Setup keeps the access token, so your MCP client needs no change.
-- **Remove the setup** (PowerShell as administrator):
+- **Remove the setup**:
 
   ```powershell
   wpf-tools-mcp vm remove --name my-vm
   ```
 
-  This removes the server, its settings, and the automatic logon from the machine, and the saved password and token from your computer. The VM itself stays, and so do `C:\WpfQa`, the .NET runtimes, and the power and lock settings. If the machine no longer exists, add `--local-only`.
+  This removes the server, its settings, and the automatic logon from the machine, and the saved password and token from your computer. The VM itself stays, and so do `C:\WpfQa`, the .NET runtimes, and the power and lock settings. An automatic logon that was on before the first setup stays too. Only an administrator can remove the socket registration; without these rights, the command leaves it and tells you. If the machine no longer exists, add `--local-only`.
 
 ## SSH setup
 
@@ -177,7 +179,7 @@ If you used `--listen Loopback`, point the client at `http://127.0.0.1:5765/mcp`
   wpf-tools-mcp vm remove --name my-vm
   ```
 
-  This removes the server, its settings, and the automatic logon from the machine, and the saved password and token from your computer. The VM itself stays, and so do `C:\WpfQa`, the .NET runtimes, and the power and lock settings, and OpenSSH Server. If the machine no longer exists, add `--local-only`.
+  This removes the server, its settings, and the automatic logon from the machine, and the saved password and token from your computer. The VM itself stays, and so do `C:\WpfQa`, the .NET runtimes, the power and lock settings, and OpenSSH Server. An automatic logon that was on before the first setup stays too. If the machine no longer exists, add `--local-only`.
 
 ### Network security
 
@@ -320,7 +322,7 @@ exit 0
 ## Working with the VM
 
 - **One agent per VM**: A VM has one desktop, one mouse, and one keyboard, so one MCP client at a time can use it. The first tool call takes the VM. Other clients get the error `vm_busy`, which names the client and its last call. The VM is free again when the client disconnects, calls `vm_lease` with `release`, or makes no call for 5 minutes. To take the VM from a client that is stuck, tell your agent to call `vm_lease` with `takeOver`. `get_server_environment` and `vm check` show who uses the VM.
-- **Scripts**: `wpf-tools-mcp vm call --name my-vm --tool <tool> --arguments '<JSON>'` calls one tool and writes the result as JSON.
+- **Scripts**: `wpf-tools-mcp vm call --name my-vm --tool <tool> --arguments '<JSON>'` calls one tool and writes the result as JSON. In PowerShell 7, put the JSON in single quotes without backslashes: `--arguments '{ "sessionId": "..." }'`. For long JSON, use `--arguments-file <file>`.
 - **Old files**: The server and the connection delete screenshots, sequences, and traces in their `artifacts` folders after 14 days.
 - **No elevated applications**: The server in the VM runs without administrator rights, so it cannot test an application that runs as administrator.
 - **Inline screenshots**: `take_screenshot` with `includeImage=true` returns the picture to the agent directly.
@@ -339,7 +341,7 @@ exit 0
 
 ### Hyper-V path
 
-- **On your computer**: Adds one registry key under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices` that registers the socket, and creates `%LOCALAPPDATA%\WpfToolsMcp\vms\my-vm`. The socket needs the access token, which is stored in that folder.
+- **On your computer**: Adds one registry key under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices` that registers the socket, and creates `%LOCALAPPDATA%\WpfToolsMcp\vms\my-vm`. The socket needs the access token, which is stored in that folder and encrypted for your Windows user.
 - **In the VM**: No SSH, no SMB share, and no firewall rules.
 
 ### SSH path
@@ -358,6 +360,7 @@ exit 0
 | `OpenSSH Server could not be installed` or `OpenSSH.Server capability is not available` | WSUS, a policy, or the Windows image blocks Features on Demand. | Install OpenSSH Server on the VM from `https://github.com/PowerShell/Win32-OpenSSH/releases` and run the preparation script or `vm setup` again. |
 | `The SSH host key of <address> changed` | You rebuilt the VM, returned it to a state from before the setup, or another machine uses the address. | If you expect the change, run `vm setup` again with `--accept-new-host-key`. |
 | `Nothing answers at <address>:5765` | The machine is off, has another address, or lost its setup after a reset. | Start the machine and check its address, or run `vm setup` again. |
+| `Hyper-V does not let this process manage VMs` | PowerShell is not elevated, and your account is not in the group "Hyper-V Administrators". | Open PowerShell as administrator, or add your account to the group and log on again. |
 | `vm_busy` | Another MCP client uses the VM. | Wait, close that client, or tell your agent to take the VM over. |
 | `The host cannot open \\<address>\wpf-qa` | Windows already holds an SMB connection to `<address>` with another user name, or a policy blocks NTLM. | Run `net use \\<address> /delete` and run `vm setup` again. If a policy blocks NTLM, use a domain-joined machine. |
 | `The server reports that the desktop is not available` (`session_locked`, `session_disconnected`, `secure_desktop_active`, or `screensaver_running`) | The QA desktop is locked, disconnected after closing Remote Desktop or an enhanced session, or showing a UAC prompt. | Log on as the QA user in the hypervisor's basic console and unlock the desktop, or run `wpf-tools-mcp vm restart --name <name>`. |

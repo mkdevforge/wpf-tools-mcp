@@ -77,6 +77,7 @@ if ($AuthorizedKey) {
 }
 Set-QaDesktopSession
 
+Save-QaAutoLogonState -UserName $userName
 if ($AutoLogonPassword) {
     Enable-QaAutoLogon -UserName $userName -Domain $domain -Password $AutoLogonPassword
 }

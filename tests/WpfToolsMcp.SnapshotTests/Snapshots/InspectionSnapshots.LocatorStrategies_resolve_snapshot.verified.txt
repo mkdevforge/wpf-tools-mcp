@@ -11,7 +11,7 @@
       },
       IsEnabled: true,
       IsOffscreen: false,
-      XPath: /Window/TextBox
+      XPath: uia:/Window/TextBox
     }
   },
   {
@@ -26,7 +26,7 @@
       },
       IsEnabled: true,
       IsOffscreen: false,
-      XPath: /Window/TextBox
+      XPath: uia:/Window/TextBox
     }
   },
   {
@@ -41,7 +41,7 @@
       },
       IsEnabled: true,
       IsOffscreen: false,
-      XPath: /Window/TextBlock[12]
+      XPath: uia:/Window/TextBlock[12]
     }
   },
   {
@@ -57,7 +57,7 @@
       },
       IsEnabled: true,
       IsOffscreen: false,
-      XPath: /Window/TextBlock[1]
+      XPath: uia:/Window/TextBlock[1]
     }
   },
   {
@@ -72,7 +72,7 @@
       },
       IsEnabled: true,
       IsOffscreen: false,
-      XPath: /Window/Slider
+      XPath: uia:/Window/Slider
     }
   },
   {
@@ -87,7 +87,7 @@
       },
       IsEnabled: true,
       IsOffscreen: false,
-      XPath: /Window/Slider
+      XPath: uia:/Window/Slider
     }
   },
   {
@@ -102,7 +102,7 @@
       },
       IsEnabled: true,
       IsOffscreen: false,
-      XPath: /Window/TextBox
+      XPath: uia:/Window/TextBox
     }
   },
   {
@@ -118,7 +118,7 @@
       },
       IsEnabled: true,
       IsOffscreen: false,
-      XPath: /Window/Button[4]
+      XPath: uia:/Window/Button[4]
     }
   },
   {
@@ -134,7 +134,7 @@
       },
       IsEnabled: true,
       IsOffscreen: false,
-      XPath: /Window/Button[2]
+      XPath: uia:/Window/Button[2]
     }
   },
   {
@@ -150,7 +150,7 @@
       },
       IsEnabled: true,
       IsOffscreen: false,
-      XPath: /Window/Button[2]
+      XPath: uia:/Window/Button[2]
     }
   }
 ]

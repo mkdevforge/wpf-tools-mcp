@@ -7,6 +7,47 @@ affect packaging, CI, licensing, or compatibility.
 
 ## [Unreleased]
 
+## [0.1.0-preview.31] - 2026-12-09
+
+- Fixed `select_item` on a combo box: it reported success for an item that does
+  not exist. It now fails with `item_not_found` and the texts of the items. An
+  exact match comes first, then a match in another letter case. The result has
+  the text of the selected item. The list closes also if it was open before.
+- Added `list_items`, which lists the items of a combo box, list, tab control, or
+  tree.
+- `hover`, mouse clicks, `mouse_wheel`, and `drag` move to a point that belongs to
+  the element, also for a shape that is not a rectangle. If another element covers
+  the target, they fail with `mouse_target_occluded` and name that element.
+- A mouse click no longer closes an open menu before the click.
+- The locators of `click_element`, `invoke`, `hover`, `mouse_wheel`, `select_item`,
+  `resolve_element`, and `get_element_properties` also find elements in open menus,
+  drop-down lists, and tooltips.
+- `send_keys` works when no control has the focus. It also reaches a menu that
+  opened while its window was not in front, for example after `click_element`.
+- **Changed:** The index in a WPF XPath now counts hidden siblings too, so an
+  element has the same XPath in all tools. Saved XPaths with an index can change.
+- XPaths of UI Automation elements start with `uia:` in all results. WPF
+  tools accept the `elementId` of a UI Automation element.
+- Errors for an ambiguous locator list the choices in the error text.
+- **Changed:** A tool fails if the call has an argument that the tool does not
+  have. Before, the tool ignored the argument.
+- Fixed `wait_for`: it reported a timeout when the condition was true but the
+  search was slow. The first connection to the WPF agent no longer uses the time of
+  the wait. `wait_for` and `get_element_properties` prefer visible elements.
+- Fixed `get_element_properties` with a locator: for a hidden element, it reported
+  a stale element ID that the client did not have.
+- `vm reset`, `vm restart`, `vm remove`, and a repeated `vm setup` work without
+  administrator rights if your account is in the group "Hyper-V Administrators".
+- `vm setup` encrypts the access token of a Hyper-V VM. Run it once to replace the
+  plain text token of preview.30.
+- `vm remove` keeps an automatic logon that was on before the first setup.
+- `vm call` accepts `--arguments-file`.
+- `get_visual_tree` and `get_uia_tree` set `truncated` when the depth hides
+  elements. `trace_keyboard_navigation` has an `outline` option. Summaries of
+  `get_data_context` show nested objects with `maxDepth: 3`. Property
+  subscriptions show objects as text.
+- `list_sessions` on a VM shows the client that created a session.
+  `get_server_environment` and `vm_lease` always report the state of the lease.
 - Documented how to run the tool with `dnx`, so that running servers do not block
   an update.
 
@@ -348,7 +389,8 @@ affect packaging, CI, licensing, or compatibility.
 - Restored snapshot tests in CI and fixed package publication to select each
   `.nupkg` file explicitly.
 
-[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.30...HEAD
+[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.31...HEAD
+[0.1.0-preview.31]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.30...v0.1.0-preview.31
 [0.1.0-preview.30]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.29...v0.1.0-preview.30
 [0.1.0-preview.29]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.28...v0.1.0-preview.29
 [0.1.0-preview.28]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.27...v0.1.0-preview.28

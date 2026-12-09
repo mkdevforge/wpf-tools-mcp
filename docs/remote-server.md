@@ -20,7 +20,7 @@ wpf-tools-mcp --transport http --http-url http://0.0.0.0:5765/mcp
 |---|---|---|
 | `--transport stdio\|http\|hyperv` | `WPF_TOOLS_MCP_TRANSPORT` | MCP transport. Defaults to `stdio`. `vm setup` uses `hyperv` in a Hyper-V VM. |
 | `--http-url <url>` | `WPF_TOOLS_MCP_HTTP_URL` | Listen address, port, and path. Defaults to `http://127.0.0.1:5765/mcp`. Use an IP address or `localhost`. The server does not support HTTPS. |
-| `--http-token-file <path>` | `WPF_TOOLS_MCP_HTTP_TOKEN` | Access token of at least 32 characters. The environment variable holds the token itself. Any listen address other than loopback requires a token. |
+| `--http-token-file <path>` | `WPF_TOOLS_MCP_HTTP_TOKEN` | Access token of at least 32 characters, as plain text or as a `PSCredential` from `Export-Clixml`. The environment variable holds the token itself. Any listen address other than loopback requires a token. |
 
 When a token is configured, clients must send `Authorization: Bearer <token>`
 or the server answers `401`. The server also answers `403` to every request

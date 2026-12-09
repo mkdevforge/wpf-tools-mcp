@@ -61,8 +61,7 @@ public sealed record GetServerEnvironmentResponse(
     DisplayEnvironment Displays,
     RenderingEnvironment Rendering)
 {
-    /// <summary>The client that uses this machine, if the server lets one client at a time use it.</summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    /// <summary>The client that uses this machine now, or null. Only a server for other machines has a lease.</summary>
     public VmLeaseInfo? VmLease { get; init; }
 }
 
@@ -72,5 +71,6 @@ public sealed record VmLeaseInfo(
     DateTimeOffset LastCallUtc,
     bool HeldByYou);
 
-public sealed record VmLeaseResponse(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] VmLeaseInfo? Holder);
+/// <param name="Released">True if the calling client does not have the lease.</param>
+/// <param name="Holder">The client that has the lease now, or null.</param>
+public sealed record VmLeaseResponse(bool Released, VmLeaseInfo? Holder);

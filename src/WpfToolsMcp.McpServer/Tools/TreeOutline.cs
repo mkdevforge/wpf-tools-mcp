@@ -97,7 +97,7 @@ internal static class TreeOutline
         return line.Children.All(child => Write(text, child, depth + 1));
     }
 
-    private static string Shorten(string value)
+    internal static string Shorten(string value)
     {
         value = value.ReplaceLineEndings(" ");
         return value.Length <= MaxNameChars ? value : value[..MaxNameChars] + "...";

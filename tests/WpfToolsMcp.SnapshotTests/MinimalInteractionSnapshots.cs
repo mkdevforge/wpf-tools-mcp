@@ -95,6 +95,7 @@ public sealed class MinimalInteractionSnapshots
 
             var message = ex!.Message.Split("--- server stderr", StringSplitOptions.None)[0].TrimEnd();
             message = Regex.Replace(message, @":line \d+", ":line <line>");
+            message = Regex.Replace(message, @" at -?\d+,-?\d+ \d+x\d+", " at <bounds>");
             await Verifier.Verify(message);
         }
         finally

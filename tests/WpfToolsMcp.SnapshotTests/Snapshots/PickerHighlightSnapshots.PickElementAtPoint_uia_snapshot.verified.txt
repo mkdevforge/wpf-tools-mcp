@@ -4,7 +4,7 @@
     Element: {
       Type: Text,
       Name: Click me,
-      XPath: /Window/Button[1]/TextBlock,
+      XPath: uia:/Window/Button[1]/TextBlock,
       ClassName: TextBlock,
       Bounds: {
         Width: 45,
@@ -16,14 +16,14 @@
       {
         Type: Window,
         Name: WPF Tools MCP TestApp,
-        XPath: /Window,
+        XPath: uia:/Window,
         ElementId: <ancestor:0>
       },
       {
         Type: Button,
         AutomationId: Basic_Button,
         Name: Click me,
-        XPath: /Window/Button[1],
+        XPath: uia:/Window/Button[1],
         ElementId: <ancestor:1>
       }
     ]

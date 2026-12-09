@@ -6,14 +6,16 @@ Removes the WPF Tools MCP setup from a QA machine and from this computer.
 .DESCRIPTION
 "wpf-tools-mcp vm remove" runs this script. On the machine, it removes the
 server, its scheduled task, firewall rules, network share, and SSH key, and
-turns off the automatic logon of the QA user. It does not remove:
+turns off the automatic logon of the QA user if setup turned it on. It does not
+remove:
 - C:\WpfQa, which holds builds and screenshots,
 - OpenSSH Server and the .NET runtimes,
 - the power, screen saver, and lock settings of the desktop.
 
 On this computer, it removes the saved password and access token, the Windows
 credential for the shared folder, and, for a Hyper-V VM, the checkpoint
-"wpf-qa-clean" and the socket registration. The VM itself stays.
+"wpf-qa-clean" and the socket registration, which needs administrator rights.
+The VM itself stays.
 
 Use -LocalOnly if the machine no longer exists or does not start.
 
@@ -37,15 +39,14 @@ if ($info.kind -eq 'vmware') {
 }
 
 $hyperV = (Get-QaInfoValue $info 'listen') -eq 'HyperV'
-if ($info.kind -eq 'hyperv' -and -not (Test-QaElevated)) {
-    throw 'This command needs administrator rights for a Hyper-V VM. Open PowerShell as administrator and run it again.'
-}
+$hasHyperV = [bool](Get-Command Get-VM -ErrorAction SilentlyContinue)
+# With -LocalOnly, Hyper-V can be gone too.
+if ($info.kind -eq 'hyperv' -and ($hasHyperV -or -not $LocalOnly)) { Assert-HyperVAccess }
 
 $uninstall = Join-Path $PSScriptRoot 'guest\Uninstall-Server.ps1'
 if (-not $LocalOnly) {
     Write-Step "Removing the setup from the machine of '$VmName'"
     try {
-        if ($info.kind -eq 'hyperv') { Assert-HyperVModule }
         if ($hyperV) {
             $setup = 'C:\Program Files\WpfToolsMcp\setup'
             Start-HyperVVm $info.hyperVVmName
@@ -77,8 +78,7 @@ if (-not $LocalOnly) {
 
 Write-Step 'Removing the setup from this computer'
 if ($info.kind -eq 'hyperv') {
-    # Hyper-V can be gone too.
-    if ((Get-Command Get-VM -ErrorAction SilentlyContinue) -and (Get-VM -Name $info.hyperVVmName -ErrorAction SilentlyContinue)) {
+    if ($hasHyperV -and (Get-VM -Name $info.hyperVVmName -ErrorAction SilentlyContinue)) {
         Get-HyperVCheckpoint $info.hyperVVmName 'wpf-qa-clean' | Remove-VMCheckpoint -Confirm:$false
     }
 

@@ -245,13 +245,16 @@ internal static partial class WpfVisualTreeInspector
             nodesByElement.Add(current, node);
             nodesByXPath.Add(xpath, node);
 
-            var children = GetChildrenWpf(
+            var children = GetNamedChildrenWpf(
                 current,
                 treeService,
                 visibleOnly: true,
                 includeOffViewport: true,
                 viewportBounds: screenRegion);
-            PushScreenshotCorrelationChildren(stack, children, xpath);
+            for (var index = children.Length - 1; index >= 0; index--)
+            {
+                stack.Push((children[index].Element, $"{xpath}/{children[index].Segment}"));
+            }
         }
 
         return new WpfScreenshotCorrelationScan(
@@ -260,41 +263,6 @@ internal static partial class WpfVisualTreeInspector
             NodesByXPath: nodesByXPath,
             ScannedNodes: scannedNodes,
             ScanComplete: stack.Count == 0);
-    }
-
-    private static void PushScreenshotCorrelationChildren(
-        Stack<(DependencyObject Element, string XPath)> stack,
-        IReadOnlyList<DependencyObject> children,
-        string parentXPath)
-    {
-        if (children.Count == 0)
-        {
-            return;
-        }
-
-        var labels = children.Select(GetXPathLabel).ToArray();
-        var countsByLabel = labels
-            .GroupBy(label => label, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
-        var reverseIndexByLabel = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-        for (var index = children.Count - 1; index >= 0; index--)
-        {
-            var child = children[index];
-            var label = labels[index];
-            reverseIndexByLabel.TryGetValue(label, out var reverseIndex);
-            reverseIndex++;
-            reverseIndexByLabel[label] = reverseIndex;
-
-            var segment = label;
-            if (countsByLabel[label] > 1)
-            {
-                var forwardIndex = countsByLabel[label] - reverseIndex + 1;
-                segment = $"{label}[{forwardIndex}]";
-            }
-
-            stack.Push((child, $"{parentXPath}/{segment}"));
-        }
     }
 
     private static WpfScreenshotCorrelationHitTest HitTestScreenshotCorrelationRegion(

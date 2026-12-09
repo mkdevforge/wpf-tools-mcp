@@ -17,7 +17,7 @@ public sealed partial class AutomationController
         var trace = BeginTraceSpan("get_command_info");
         try
         {
-            var target = PrepareWpfAgentTarget("get_command_info", locator, elementId, windowHandle);
+            var target = await PrepareWpfAgentTargetAsync("get_command_info", locator, elementId, windowHandle, cancellationToken).ConfigureAwait(false);
             var client = await EnsureAgentConnectedAsync(cancellationToken).ConfigureAwait(false);
             var request = new GetCommandInfoRequest(
                 WindowHandle: target.WindowHandle,

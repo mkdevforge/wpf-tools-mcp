@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using WpfToolsMcp.Automation;
 using WpfToolsMcp.McpServer;
 
@@ -74,6 +76,28 @@ public sealed class ServerOptionsTests
         {
             var options = Parse(["--transport", "http", "--http-url", "http://0.0.0.0:5765/mcp", "--http-token-file", file]);
             Assert.That(options.HttpToken, Is.EqualTo(Token));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Test]
+    public void Reads_an_encrypted_token_of_the_vm_setup()
+    {
+        var secret = Convert.ToHexString(ProtectedData.Protect(Encoding.Unicode.GetBytes(Token), null, DataProtectionScope.CurrentUser));
+        var file = Path.Combine(Path.GetTempPath(), $"wpf-tools-mcp-token-{Guid.NewGuid():N}.xml");
+        File.WriteAllText(file, $"""
+            <Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">
+              <Obj RefId="0"><Props><S N="UserName">mcp</S><SS N="Password">{secret.ToLowerInvariant()}</SS></Props></Obj>
+            </Objs>
+            """);
+        try
+        {
+            Assert.That(Parse(["--transport", "http", "--http-token-file", file]).HttpToken, Is.EqualTo(Token));
+            File.WriteAllText(file, "<Objs />");
+            Assert.Throws<ArgumentException>(() => Parse(["--transport", "http", "--http-token-file", file]));
         }
         finally
         {

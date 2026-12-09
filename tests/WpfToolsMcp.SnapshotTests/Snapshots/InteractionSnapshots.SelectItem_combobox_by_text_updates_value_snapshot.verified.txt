@@ -8,6 +8,7 @@
       MouseInput: false,
       KeyboardInput: false,
       CursorMoved: false
-    }
+    },
+    SelectedText: Two
   }
 }
