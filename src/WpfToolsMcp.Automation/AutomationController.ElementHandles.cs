@@ -48,6 +48,8 @@ public sealed partial class AutomationController
                 var window = windowHandle is long requestedHandle
                     ? FindWindowByHandle(application, automation, requestedHandle)
                     : FindMainWindow(application, automation);
+                window = await FindWindowOfLocatorAsync(window, locator, cancellationToken).ConfigureAwait(false);
+                windowHandle = window.Properties.NativeWindowHandle.Value.ToInt64();
 
                 autoRoute = GetAutoBackendRoute(window, locator);
                 var wpfBackendAvailable = false;

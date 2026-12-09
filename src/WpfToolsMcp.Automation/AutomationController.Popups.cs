@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
 using WpfToolsMcp.Contracts;
 
 namespace WpfToolsMcp.Automation;
@@ -25,7 +26,7 @@ public sealed partial class AutomationController
         _ = GetWindowThreadProcessId(windowHandle, out var processId);
         var owner = GetRootOwnerWindow(windowHandle);
         return EnumerateVisibleTopLevelWindowHandles((int)processId)
-            .Where(handle => handle != windowHandle && IsPopup(handle) && GetRootOwnerWindow(handle) == owner)
+            .Where(handle => handle != windowHandle && IsPopup(handle) && (GetRootOwnerWindow(handle) == owner || IsPopupWithoutOwner(handle)))
             .Select(handle => GetWindowRect(handle, out var rect)
                 ? new PopupInfo(handle.ToInt64(), new Rect(rect.Left, rect.Top, rect.Width, rect.Height))
                 : null)
@@ -44,6 +45,37 @@ public sealed partial class AutomationController
         var name = new StringBuilder(32);
         return (GetExtendedWindowStyle(handle, ExtendedStyleIndex).ToInt64() & PopupExtendedStyle) == PopupExtendedStyle ||
                (GetWindowClassName(handle, name, name.Capacity) > 0 && name.ToString() == NativeMenuClass);
+    }
+
+    /// <summary>WPF gives a popup no owner if it opens while its window is not in front.</summary>
+    private static bool IsPopupWithoutOwner(IntPtr handle) => IsPopup(handle) && GetRootOwnerWindow(handle) == handle;
+
+    /// <summary>
+    /// A menu that opens while its window is not in front does not get the keyboard focus. Without the focus,
+    /// Escape and the arrow keys do not reach it.
+    /// </summary>
+    private static AutomationElement? TryFocusOpenMenu(Window window, FlaUI.Core.AutomationBase automation)
+    {
+        foreach (var popup in GetOpenPopups(window.Properties.NativeWindowHandle.Value).Reverse())
+        {
+            try
+            {
+                var root = automation.FromHandle(new IntPtr(popup.Handle));
+                var menu = root.FindFirstDescendant(condition => condition.ByControlType(ControlType.Menu))
+                    ?? root.FindFirstDescendant(condition => condition.ByControlType(ControlType.MenuItem));
+                if (menu is not null)
+                {
+                    menu.Focus();
+                    return menu;
+                }
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            {
+                // The popup closed, or it does not take the focus.
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -68,6 +100,84 @@ public sealed partial class AutomationController
         catch (Exception ex) when (ex is COMException or InvalidOperationException or FlaUI.Core.Exceptions.PropertyNotSupportedException)
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Returns the popup with the element if the window does not have it. A popup has a new window handle
+    /// each time it opens, so a client would have to list the windows first.
+    /// </summary>
+    private async Task<Window> FindWindowOfLocatorAsync(Window window, ElementLocator locator, CancellationToken cancellationToken)
+    {
+        var handle = window.Properties.NativeWindowHandle.Value;
+        if (!string.IsNullOrWhiteSpace(locator.XPath) || IsPopup(handle) || GetOpenPopups(handle) is not { Count: > 0 } popups)
+        {
+            return window;
+        }
+
+        var application = EnsureAttached();
+        var automation = EnsureAutomation();
+        var controlWalker = automation.TreeWalkerFactory.GetControlViewWalker();
+        var rawWalker = automation.TreeWalkerFactory.GetRawViewWalker();
+        if (IsAgentConnected)
+        {
+            try
+            {
+                if (await TryResolveWpfLocatorTargetForAutoAsync(
+                        window,
+                        locator,
+                        timeoutMs: 0,
+                        pollIntervalMs: 100,
+                        stableMs: 0,
+                        visibleOnly: true,
+                        includeOffViewport: true,
+                        interactiveOnly: false,
+                        interactiveMode: InteractiveMode.Heuristic,
+                        cancellationToken).ConfigureAwait(false) is not null)
+                {
+                    return window;
+                }
+            }
+            catch (ElementResolutionAmbiguityException)
+            {
+                return window;
+            }
+        }
+
+        if (HasMatch(window))
+        {
+            return window;
+        }
+
+        // The last popup is in front.
+        foreach (var popup in popups.Reverse())
+        {
+            try
+            {
+                var popupWindow = FindWindowByHandle(application, automation, popup.Handle);
+                if (HasMatch(popupWindow))
+                {
+                    return popupWindow;
+                }
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            {
+                // The popup closed.
+            }
+        }
+
+        return window;
+
+        bool HasMatch(Window candidate)
+        {
+            try
+            {
+                return TryResolveWithMissingAsNull(candidate, locator, controlWalker, rawWalker, ActionKind.Inspect) is not null;
+            }
+            catch (UiaLocatorAmbiguousException)
+            {
+                return true;
+            }
         }
     }
 

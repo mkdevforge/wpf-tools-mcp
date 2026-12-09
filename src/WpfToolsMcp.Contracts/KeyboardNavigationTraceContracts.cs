@@ -77,7 +77,12 @@ public sealed record TraceKeyboardNavigationResponse(
     IReadOnlyList<KeyboardNavigationTraceStep> Steps,
     KeyboardNavigationStopReason StopReason,
     KeyboardNavigationRestoration Restoration,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null)
+{
+    /// <summary>The start and the steps as text. Then <see cref="Start"/> and <see cref="Steps"/> are empty.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Outline { get; init; }
+}
 
 public sealed record WpfKeyboardNavigationStepRequest(
     long WindowHandle,

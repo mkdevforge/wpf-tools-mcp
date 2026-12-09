@@ -323,11 +323,12 @@ public sealed partial class AutomationController
     {
         var publicElementId = target.Element.ElementId
             ?? throw new InvalidOperationException("capture_diagnostic_snapshot requires a resolved element handle.");
-        var agentTarget = PrepareWpfAgentTarget(
+        var agentTarget = await PrepareWpfAgentTargetAsync(
             "capture_diagnostic_snapshot",
             locator: null,
             elementId: publicElementId,
-            target.WindowHandle);
+            target.WindowHandle,
+            cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(agentTarget.AgentElementId))
         {
             throw new InvalidOperationException(

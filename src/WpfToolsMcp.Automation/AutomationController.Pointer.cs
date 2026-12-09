@@ -156,6 +156,7 @@ public sealed partial class AutomationController
                 return (window, null);
             }
 
+            window = await FindWindowOfLocatorAsync(window, request.Locator, cancellationToken).ConfigureAwait(false);
             var wpfTarget = await TryResolveWpfLocatorTargetForAutoAsync(
                 window,
                 request.Locator,

@@ -73,6 +73,7 @@ public sealed record InteractionPolicy(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AllowForegroundActivation = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AllowPhysicalInput = null);
 
+/// <param name="ForegroundActivated">True if the call put the window in front. False if it was in front, or if the call did not need it.</param>
 public sealed record InteractionEffects(
     bool Semantic = false,
     bool ForegroundActivated = false,
@@ -154,7 +155,12 @@ public sealed record SessionInfo(
     string CreatedAtUtc,
     IReadOnlyList<string> BackendCapabilities,
     IReadOnlyList<BackendCapabilityState> BackendCapabilityStates,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionPolicy? InteractionPolicy = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionPolicy? InteractionPolicy = null)
+{
+    /// <summary>The MCP client that created the session.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CreatedBy { get; init; }
+}
 
 public sealed record ListSessionsResponse(IReadOnlyList<SessionInfo> Sessions);
 
@@ -1330,7 +1336,10 @@ public sealed record GetPathToElementResponse(
 
 // Phase 2 (Snoop agent)
 
-public sealed record InjectAgentResponse(bool Injected, string PipeName);
+public sealed record InjectAgentResponse(bool Injected, string PipeName)
+{
+    public bool AlreadyInjected => !Injected;
+}
 
 public sealed record AgentPingResponse(string Message);
 

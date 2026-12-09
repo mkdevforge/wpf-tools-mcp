@@ -33,6 +33,7 @@ internal sealed class VmLeaseTools(VmLease lease)
             lease.Release(sessionId);
         }
 
-        return new VmLeaseResponse(lease.GetInfo(sessionId));
+        var holder = lease.GetInfo(sessionId);
+        return new VmLeaseResponse(holder is not { HeldByYou: true }, holder);
     }
 }

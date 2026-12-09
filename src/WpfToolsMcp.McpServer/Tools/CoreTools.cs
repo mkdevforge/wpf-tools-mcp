@@ -531,7 +531,7 @@ public static class CoreWpfDiagnosticsTools
         [Description("Element locator")] CoreElementLocator? locator = null,
         [Description("Element ID")] string? elementId = null,
         [Description("Optional native window handle")] long? windowHandle = null,
-        [Description("Maximum object graph depth")] int maxDepth = 2,
+        [Description("Maximum object graph depth; 3 also shows the simple values of nested objects")] int maxDepth = 2,
         [Description("Optional root property allowlist")] string[]? properties = null,
         [Description("Optional dotted property paths; at most 32 paths and maxDepth segments per path")] string[]? propertyPaths = null,
         CancellationToken cancellationToken = default) =>

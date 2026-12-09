@@ -473,6 +473,9 @@ internal static class SessionWindowReconciler
 
 public sealed class SessionManager : IDisposable, IAsyncDisposable
 {
+    /// <summary>The MCP client of the tool call that runs now.</summary>
+    public static readonly AsyncLocal<string?> CurrentClient = new();
+
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     private sealed class SessionState
@@ -496,6 +499,7 @@ public sealed class SessionManager : IDisposable, IAsyncDisposable
             ProcessIdentity = processIdentity;
             InteractionPolicy = interactionPolicy;
             CreatedAtUtc = DateTimeOffset.UtcNow.ToString("O");
+            CreatedBy = CurrentClient.Value;
         }
 
         public string SessionId { get; }
@@ -505,6 +509,8 @@ public sealed class SessionManager : IDisposable, IAsyncDisposable
         public ProcessInstanceIdentity ProcessIdentity { get; }
         public EffectiveInteractionPolicy InteractionPolicy { get; }
         public string CreatedAtUtc { get; }
+
+        public string? CreatedBy { get; }
 
         public void RecordWindowSelection(long handle, string title, bool preserveAsFallback = false) =>
             _windowSelections.RecordSelection(handle, title, preserveAsFallback);
@@ -1346,7 +1352,10 @@ public sealed class SessionManager : IDisposable, IAsyncDisposable
             CreatedAtUtc: session.CreatedAtUtc,
             BackendCapabilities: capabilities,
             BackendCapabilityStates: capabilityStates,
-            InteractionPolicy: session.InteractionPolicy.ToContract());
+            InteractionPolicy: session.InteractionPolicy.ToContract())
+        {
+            CreatedBy = session.CreatedBy
+        };
     }
 
     internal static IReadOnlyList<BackendCapabilityState> ProjectBackendCapabilityStates(

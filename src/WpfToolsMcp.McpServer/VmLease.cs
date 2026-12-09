@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using WpfToolsMcp.Automation;
 using WpfToolsMcp.Contracts;
 
 namespace WpfToolsMcp.McpServer;
@@ -40,8 +41,10 @@ internal sealed class VmLease(TimeProvider time)
                 return await next(context, cancellationToken).ConfigureAwait(false);
             }
 
-            using (lease.StartCall(context.Server.SessionId ?? "", GetClientName(context.Server)))
+            var client = GetClientName(context.Server);
+            using (lease.StartCall(context.Server.SessionId ?? "", client))
             {
+                SessionManager.CurrentClient.Value = client;
                 return await next(context, cancellationToken).ConfigureAwait(false);
             }
         };

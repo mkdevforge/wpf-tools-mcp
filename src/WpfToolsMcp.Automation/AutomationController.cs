@@ -2404,6 +2404,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             window = request.WindowHandle is long requestedHandle
                 ? FindWindowByHandle(application, automation, requestedHandle)
                 : FindMainWindow(application, automation);
+            window = await FindWindowOfLocatorAsync(window, request.Locator!, cancellationToken).ConfigureAwait(false);
 
             var wpfTarget = await TryResolveWpfLocatorTargetForAutoAsync(
                 window,
@@ -2730,7 +2731,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
 
         // The activation of a popup closes it. Its input works while the window that owns it is in front.
         var foregroundBefore = GetForegroundWindow();
-        if (IsPopup(windowHandle) && GetRootOwnerWindow(foregroundBefore) == GetRootOwnerWindow(windowHandle))
+        if (IsPopupWithoutOwner(windowHandle) ||
+            IsPopup(windowHandle) && GetRootOwnerWindow(foregroundBefore) == GetRootOwnerWindow(windowHandle))
         {
             return;
         }
@@ -3008,6 +3010,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 window = request.WindowHandle is long requestedHandle
                     ? FindWindowByHandle(application, automation, requestedHandle)
                     : FindMainWindow(application, automation);
+                window = await FindWindowOfLocatorAsync(window, request.Locator!, cancellationToken).ConfigureAwait(false);
 
                 var wpfTarget = await TryResolveWpfLocatorTargetForAutoAsync(
                     window,
@@ -4300,6 +4303,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             window = windowHandle is long requestedHandle
                 ? FindWindowByHandle(application, automation, requestedHandle)
                 : FindMainWindow(application, automation);
+            window = await FindWindowOfLocatorAsync(window, locator!, cancellationToken).ConfigureAwait(false);
 
             container = autoWait
                 ? await ResolveUiaElementWithWaitAsync(
@@ -8825,7 +8829,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     if (client is null)
                     {
                         canTryWpf = false;
-                        warnings = [autoInject ? GetAutoAgentFallbackWarning() : "backend=auto: WPF agent not connected; used UIA."];
+                        warnings = [autoInject ? GetAutoAgentFallbackWarning() : "backend=auto: WPF agent not connected; used UIA. inject_agent connects it."];
                         var failure = GetWpfBackendFailure();
                         fallback = CreateWpfToUiaFallback(
                             attempted: autoInject && GetAutoAgentAttemptSequence() != attemptSequence,
@@ -8897,7 +8901,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     [
                         autoInject || wpfAttempt.Failure is not null
                             ? GetAutoAgentFallbackWarning(wpfAttempt.Failure)
-                            : "backend=auto: WPF agent not connected; used UIA."
+                            : "backend=auto: WPF agent not connected; used UIA. inject_agent connects it."
                     ];
                     var failure = wpfAttempt.Failure ?? GetWpfBackendFailure();
                     fallback ??= CreateWpfToUiaFallback(
@@ -9084,7 +9088,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     if (client is null)
                     {
                         canTryWpf = false;
-                        warnings = [autoInject ? GetAutoAgentFallbackWarning() : "backend=auto: WPF agent not connected; used UIA."];
+                        warnings = [autoInject ? GetAutoAgentFallbackWarning() : "backend=auto: WPF agent not connected; used UIA. inject_agent connects it."];
                         var failure = GetWpfBackendFailure();
                         fallback = CreateWpfToUiaFallback(
                             attempted: autoInject && GetAutoAgentAttemptSequence() != attemptSequence,
@@ -9171,7 +9175,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     [
                         autoInject || wpfAttempt.Failure is not null
                             ? GetAutoAgentFallbackWarning(wpfAttempt.Failure)
-                            : "backend=auto: WPF agent not connected; used UIA."
+                            : "backend=auto: WPF agent not connected; used UIA. inject_agent connects it."
                     ];
                     var failure = wpfAttempt.Failure ?? GetWpfBackendFailure();
                     fallback ??= CreateWpfToUiaFallback(
@@ -9509,6 +9513,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             window = windowHandle is long requestedHandle
                 ? FindWindowByHandle(application, automation, requestedHandle)
                 : FindMainWindow(application, automation);
+            window = await FindWindowOfLocatorAsync(window, locator!, cancellationToken).ConfigureAwait(false);
 
             var resolution = await ResolveUiaElementForPropertiesAsync(
                 window,
@@ -12049,7 +12054,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
 
         public void MarkTruncated(string reason)
         {
-            if (Truncated)
+            // The depth is the weakest reason. The other limits can also hide elements above it.
+            if (Truncated && TruncatedReason != "depth")
             {
                 return;
             }
@@ -12101,6 +12107,10 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             {
                 context.MarkTruncated("maxNodes");
             }
+        }
+        else if (childrenCount > 0)
+        {
+            context.MarkTruncated("depth");
         }
 
         var isInteractive = IsInteractiveUia(element, context.InteractiveMode);
@@ -12618,7 +12628,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 Type: type,
                 AutomationId: GetAutomationId(element),
                 Name: GetName(element),
-                XPath: xpath,
+                XPath: UiaXPathPrefix + xpath,
                 ClassName: GetClassName(element),
                 Bounds: bounds,
                 ElementId: elementId)
@@ -12632,7 +12642,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             Type: type,
             AutomationId: GetAutomationId(element),
             Name: GetName(element),
-            XPath: xpath,
+            XPath: UiaXPathPrefix + xpath,
             ElementId: elementId);
     }
 

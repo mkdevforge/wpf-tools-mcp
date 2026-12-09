@@ -71,6 +71,7 @@ internal static partial class McpToolErrorFilter
         "wpf_command_info",
         "wpf_element_has_no_bounds",
         "wpf_element_has_no_bounds_after_bring_into_view",
+        "wpf_element_unavailable",
         "wpf_enabled_check_failed",
         "wpf_focus_capability_unavailable",
         "wpf_layout_context",
@@ -535,7 +536,7 @@ internal static partial class McpToolErrorFilter
     private static bool RepeatsDetail(ToolErrorInfo error, DiagnosticCauseInfo cause) =>
         string.IsNullOrWhiteSpace(cause.Details) &&
         cause.Message is { } message &&
-        (message == error.Detail ||
+        (error.Detail.EndsWith(message, StringComparison.Ordinal) ||
          message.StartsWith($"{error.Code}:", StringComparison.Ordinal) && message[(error.Code.Length + 1)..].Trim() == error.Detail);
 
     private static ToolErrorContext? CreateRequestContext(IDictionary<string, JsonElement>? arguments)
