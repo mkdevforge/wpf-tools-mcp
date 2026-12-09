@@ -7,6 +7,8 @@ affect packaging, CI, licensing, or compatibility.
 
 ## [Unreleased]
 
+## [0.1.0-preview.31] - 2026-12-09
+
 - Fixed `select_item` on a combo box: it reported success for an item that does
   not exist. It now fails with `item_not_found` and the texts of the items. An
   exact match comes first, then a match in another letter case. The result has
@@ -387,7 +389,8 @@ affect packaging, CI, licensing, or compatibility.
 - Restored snapshot tests in CI and fixed package publication to select each
   `.nupkg` file explicitly.
 
-[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.30...HEAD
+[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.31...HEAD
+[0.1.0-preview.31]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.30...v0.1.0-preview.31
 [0.1.0-preview.30]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.29...v0.1.0-preview.30
 [0.1.0-preview.29]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.28...v0.1.0-preview.29
 [0.1.0-preview.28]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.27...v0.1.0-preview.28
