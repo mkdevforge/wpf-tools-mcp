@@ -8,6 +8,19 @@ Choose your path:
 - **VMware, VirtualBox, remote VM, or physical machine**: Follow [SSH setup](#ssh-setup). Connects over SSH, HTTP, and an SMB shared folder.
 - **Agent-assisted setup**: Use [One-prompt setup](#one-prompt-setup) (covers both paths) if your application needs extra runtimes, services, fonts, or config files on the VM.
 
+## Commands with `dnx`
+
+The commands in this guide are for the global tool, which installs `wpf-tools-mcp`. If you run WPF Tools MCP with `dnx`, that command does not exist. Replace `wpf-tools-mcp` with `dotnet dnx MkDevForge.WpfToolsMcp --prerelease --yes` in every command:
+
+| Task | Global tool | `dnx` |
+|---|---|---|
+| Set up or update the VM | `wpf-tools-mcp vm setup --hyper-v-vm "<VM name>" --name my-vm` | `dotnet dnx MkDevForge.WpfToolsMcp --prerelease --yes vm setup --hyper-v-vm "<VM name>" --name my-vm` |
+| Add a Hyper-V VM to Claude Code | `claude mcp add my-vm -- wpf-tools-mcp vm connect --name my-vm` | `claude mcp add my-vm -- dotnet dnx MkDevForge.WpfToolsMcp --prerelease --yes vm connect --name my-vm` |
+| Check the VM | `wpf-tools-mcp vm check --name my-vm` | `dotnet dnx MkDevForge.WpfToolsMcp --prerelease --yes vm check --name my-vm` |
+
+- The commands that setup prints, and the `mcp-client.json` file of a Hyper-V VM, also use `wpf-tools-mcp`. Change them in the same way.
+- `dnx` gets new versions by itself, but only on your computer. Run `vm setup` again to update the server in the VM.
+
 ## Hyper-V setup
 
 Setup uses PowerShell Direct. MCP clients use a Hyper-V socket.
@@ -15,7 +28,7 @@ Setup uses PowerShell Direct. MCP clients use a Hyper-V socket.
 ### Requirements
 
 - **VM**: A Hyper-V VM on this computer with Windows 10 or 11 x64, and a QA user in its local Administrators group.
-- **Your computer**: Windows 10 or 11, the .NET 10 SDK or newer, the `wpf-tools-mcp` global tool, PowerShell 7.3 or later (`pwsh`), the Hyper-V PowerShell module, and internet if the VM lacks the .NET 10 runtimes (your computer downloads them for the VM).
+- **Your computer**: Windows 10 or 11, the .NET 10 SDK or newer, the `wpf-tools-mcp` global tool or [`dnx`](#commands-with-dnx), PowerShell 7.3 or later (`pwsh`), the Hyper-V PowerShell module, and internet if the VM lacks the .NET 10 runtimes (your computer downloads them for the VM).
 
 ### Set up the VM
 
@@ -91,7 +104,7 @@ Use this path for VMware, VirtualBox, remote VMs, and physical Windows machines.
 ### Requirements
 
 - **VM or spare machine**: Windows 10 or 11 x64, reachable from your computer by IP address or host name, a dedicated QA user in the local Administrators group, and internet during setup if OpenSSH Server or the .NET 10 runtimes are missing.
-- **Your computer**: Windows 10 or 11, the .NET 10 SDK or newer, the `wpf-tools-mcp` global tool, PowerShell 7.3 or later (`pwsh`), and the OpenSSH client (`ssh`, `scp`, and `ssh-keygen`).
+- **Your computer**: Windows 10 or 11, the .NET 10 SDK or newer, the `wpf-tools-mcp` global tool or [`dnx`](#commands-with-dnx), PowerShell 7.3 or later (`pwsh`), and the OpenSSH client (`ssh`, `scp`, and `ssh-keygen`).
 
 ### Set up the VM
 
@@ -177,7 +190,10 @@ Paste this prompt into your coding agent, such as Claude Code:
 ```text
 Set up a Windows QA VM for testing this WPF application with WPF Tools MCP.
 
-1. First ask me whether the VM is a Hyper-V VM on this computer.
+1. First ask me whether the VM is a Hyper-V VM on this computer, and whether I
+   installed the global tool wpf-tools-mcp or use dnx. With dnx, replace
+   "wpf-tools-mcp" with "dotnet dnx MkDevForge.WpfToolsMcp --prerelease --yes"
+   in every command below, and also in mcp-client.json for a Hyper-V VM.
 
 2. Inspect this repository to find what the application needs on the VM:
    target frameworks, runtimes, packages, native or COM dependencies, fonts,

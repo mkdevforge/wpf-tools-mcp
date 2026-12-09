@@ -13,27 +13,62 @@ unavailable.
 
 ## Install
 
-You need Windows 10 or 11. Installing the global tool requires the .NET 10 SDK or
-newer. The tool runs on the .NET 10 Desktop Runtime and the ASP.NET Core 10
+You need Windows 10 or 11 and the .NET 10 SDK or newer. The tool runs on the .NET 10 Desktop Runtime and the ASP.NET Core 10
 Runtime, which the .NET 10 SDK includes. The injected agent supports
 x86 and x64 WPF apps running on .NET 8 or newer.
 
-Published versions are previews, so install with `--prerelease`:
+There are two ways to run the tool. Published versions are previews, so both need
+`--prerelease`. See the [changelog](CHANGELOG.md) for release notes.
+
+### With `dnx` (recommended)
+
+You install nothing. Your MCP client starts the newest version from NuGet:
+
+```json
+{
+  "mcpServers": {
+    "wpf-tools-mcp": {
+      "command": "dotnet",
+      "args": ["dnx", "MkDevForge.WpfToolsMcp", "--prerelease", "--yes"]
+    }
+  }
+}
+```
+
+In Claude Code:
+
+```powershell
+claude mcp add wpf-tools-mcp -- dotnet dnx MkDevForge.WpfToolsMcp --prerelease --yes
+```
+
+Each version has its own folder, so running servers never block an update. To stay
+on one version, use `MkDevForge.WpfToolsMcp@<version>` without `--prerelease`.
+
+> [!IMPORTANT]
+> `dnx` does not install the `wpf-tools-mcp` command. The VM commands in this
+> documentation start with `wpf-tools-mcp vm`. With `dnx`, start them with
+> `dotnet dnx MkDevForge.WpfToolsMcp --prerelease --yes vm` instead.
+
+### As a global tool
+
+This installs the `wpf-tools-mcp` command:
 
 ```powershell
 dotnet tool install --global MkDevForge.WpfToolsMcp --prerelease
 ```
 
-Update an existing installation with:
+Windows cannot replace a program that runs. Before an update, stop the servers of
+your MCP clients, and close the apps that they inspect:
 
 ```powershell
+Get-Process wpf-tools-mcp, WpfToolsMcp.McpServer -ErrorAction SilentlyContinue | Stop-Process
 dotnet tool update --global MkDevForge.WpfToolsMcp --prerelease
 ```
 
-The command is `wpf-tools-mcp`. See the [changelog](CHANGELOG.md) for release
-notes.
-
 ## Configure your MCP client
+
+These examples use the global tool. With `dnx`, use the command above and add the
+same arguments after `--yes`.
 
 Start with the `core` profile:
 
@@ -71,7 +106,11 @@ them to a Hyper-V VM on the same computer, run this once in PowerShell as
 administrator. The VM needs no network:
 
 ```powershell
+# Global tool
 wpf-tools-mcp vm setup --hyper-v-vm "<VM name>" --name my-vm
+
+# dnx
+dotnet dnx MkDevForge.WpfToolsMcp --prerelease --yes vm setup --hyper-v-vm "<VM name>" --name my-vm
 ```
 
 For any other VM or Windows machine, use `--computer-name <address>` instead of
