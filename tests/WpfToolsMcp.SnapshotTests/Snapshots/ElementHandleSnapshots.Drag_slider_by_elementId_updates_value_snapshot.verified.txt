@@ -4,7 +4,7 @@
     Element: {
       Type: Thumb,
       AutomationId: Thumb,
-      XPath: /Window/Slider/Thumb,
+      XPath: uia:/Window/Slider/Thumb,
       ClassName: <class>,
       Bounds: {},
       ElementId: <element>

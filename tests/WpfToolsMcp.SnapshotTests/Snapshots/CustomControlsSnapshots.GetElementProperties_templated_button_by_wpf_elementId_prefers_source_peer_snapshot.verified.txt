@@ -17,7 +17,7 @@
       Bounds: {},
       IsEnabled: true,
       IsOffscreen: false,
-      XPath: /Window/Button[1]
+      XPath: uia:/Window/Button[1]
     },
     PatternNames: [
       Invoke,

@@ -1,4 +1,4 @@
-﻿{
+{
   Target: {
     ElementType: Button,
     AutomationId: Nested_TargetButton,
@@ -10,10 +10,10 @@
     },
     IsEnabled: true,
     IsOffscreen: false,
-    XPath: /Window/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/Button
+    XPath: uia:/Window/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/Button
   },
-  XPath: /Window/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/Button,
-  SegmentCount: 20,
+  XPath: uia:/Window/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/Button,
+  SegmentCount: 21,
   Resolved: {
     ElementType: Button,
     AutomationId: Nested_TargetButton,
@@ -25,6 +25,6 @@
     },
     IsEnabled: true,
     IsOffscreen: false,
-    XPath: /Window/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/Button
+    XPath: uia:/Window/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/LevelBorder/Button
   }
 }

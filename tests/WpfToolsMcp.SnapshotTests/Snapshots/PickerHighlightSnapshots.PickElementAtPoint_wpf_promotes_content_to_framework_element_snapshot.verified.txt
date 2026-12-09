@@ -1,4 +1,4 @@
-﻿{
+{
   HyperlinkTextBlock: {
     ElementType: Text,
     AutomationId: Basic_HyperlinkTextBlock,
@@ -10,7 +10,7 @@
     },
     IsEnabled: true,
     IsOffscreen: false,
-    XPath: /Window/TextBlock[9]
+    XPath: uia:/Window/TextBlock[9]
   },
   Pick: {
     BackendUsed: Wpf,

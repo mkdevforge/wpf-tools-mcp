@@ -9,7 +9,7 @@
     },
     IsEnabled: true,
     IsOffscreen: false,
-    XPath: /Window/TextBox
+    XPath: uia:/Window/TextBox
   },
   PropertyKeys: [
     AcceleratorKey,

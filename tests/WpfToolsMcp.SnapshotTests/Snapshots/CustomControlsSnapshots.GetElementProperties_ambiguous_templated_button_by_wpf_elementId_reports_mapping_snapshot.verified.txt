@@ -1,4 +1,4 @@
-﻿{
+{
   Button: {
     Type: Button,
     AutomationId: Custom_EqualBoundsAmbiguousTemplateButton,
@@ -17,7 +17,7 @@
       Bounds: {},
       IsEnabled: true,
       IsOffscreen: false,
-      XPath: /Window/Button[4]
+      XPath: uia:/Window/Button[4]
     },
     PatternNames: [
       Invoke,
@@ -26,7 +26,7 @@
     ],
     UiaMapping: {
       Ambiguous: true,
-      SelectedXPath: /Window/Button[4],
+      SelectedXPath: uia:/Window/Button[4],
       Candidates: [
         {
           ElementType: Button,
@@ -34,7 +34,7 @@
           Name: Equal bounds ambiguous template button,
           ClassName: Button,
           Bounds: {},
-          XPath: /Window/Button[4],
+          XPath: uia:/Window/Button[4],
           Score: 280
         },
         {
@@ -43,7 +43,7 @@
           Name: Equal bounds ambiguous template button,
           ClassName: Button,
           Bounds: {},
-          XPath: /Window/Button[4]/Button,
+          XPath: uia:/Window/Button[4]/Button,
           Score: 280
         }
       ],
