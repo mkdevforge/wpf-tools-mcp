@@ -285,10 +285,10 @@ public sealed partial class AutomationController
                 windowHandle,
                 request.Direction,
                 request.Mode,
-                start.Public,
-                steps,
                 stopReason,
                 restoration,
+                start.Public,
+                steps,
                 effects.ToContract());
         }
         catch (Exception ex)

@@ -61,15 +61,20 @@ public sealed record GetServerEnvironmentResponse(
     DisplayEnvironment Displays,
     RenderingEnvironment Rendering)
 {
-    /// <summary>The client that uses this machine now, or null. Only a server for other machines has a lease.</summary>
+    /// <summary>The state of the lease. Only a server for other machines has a lease, so it is null for a local server.</summary>
     public VmLeaseInfo? VmLease { get; init; }
 }
 
+/// <param name="Held">False if no client uses the machine now. The other values are then null or false.</param>
 public sealed record VmLeaseInfo(
-    string ClientName,
-    DateTimeOffset SinceUtc,
-    DateTimeOffset LastCallUtc,
-    bool HeldByYou);
+    bool Held,
+    string? ClientName,
+    DateTimeOffset? SinceUtc,
+    DateTimeOffset? LastCallUtc,
+    bool HeldByYou)
+{
+    public static VmLeaseInfo Free { get; } = new(Held: false, null, null, null, HeldByYou: false);
+}
 
 /// <param name="Released">True if the calling client does not have the lease.</param>
 /// <param name="Holder">The client that has the lease now, or null.</param>

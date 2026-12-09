@@ -9,7 +9,7 @@ namespace WpfToolsMcp.McpServer.Tools;
 [McpServerToolType]
 public static class PointerTools
 {
-    [McpServerTool(Name = "hover", UseStructuredContent = true), Description("Move the mouse to an element or a point without a click, and leave it there. Use it for tooltips and hover states. The result lists open popups.")]
+    [McpServerTool(Name = "hover", UseStructuredContent = true), Description("Move the mouse to an element or a point without a click, and leave it there. Use it for tooltips and hover states. The result lists open popups with their text, such as the text of a tooltip.")]
     public static Task<PointerResponse> Hover(
         SessionManager sessions,
         [Description("Session ID")] string sessionId,

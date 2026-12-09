@@ -10,12 +10,12 @@ internal static class KeyboardNavigationOutline
     {
         var text = new StringBuilder();
         Append(text, "start", trace.Start);
-        foreach (var step in trace.Steps)
+        foreach (var step in trace.Steps ?? [])
         {
             Append(text, $"{step.Index}", step.Focus);
         }
 
-        return trace with { Start = null, Steps = [], Outline = text.ToString() };
+        return trace with { Start = null, Steps = null, Outline = text.ToString() };
     }
 
     private static void Append(StringBuilder text, string label, KeyboardNavigationFocusObservation? focus)
@@ -27,14 +27,17 @@ internal static class KeyboardNavigationOutline
             return;
         }
 
+        // The names of UI Automation are the names that locators and the other tools show.
         text.Append(element.Type);
-        if (!string.IsNullOrEmpty(element.AutomationId))
+        var uia = focus!.Uia;
+        var automationId = FirstText(uia?.AutomationId, element.AutomationId);
+        if (automationId is not null)
         {
-            text.Append(" #").Append(TreeOutline.Shorten(element.AutomationId));
+            text.Append(" id=").Append(TreeOutline.Shorten(automationId));
         }
 
-        var name = string.IsNullOrEmpty(element.Name) ? focus!.Uia?.Name : element.Name;
-        if (!string.IsNullOrEmpty(name) && name != element.AutomationId)
+        var name = FirstText(uia?.Name, uia is null ? element.Name : null);
+        if (name is not null && name != automationId)
         {
             text.Append(" \"").Append(TreeOutline.Shorten(name)).Append('"');
         }
@@ -51,4 +54,6 @@ internal static class KeyboardNavigationOutline
 
         text.Append(' ').Append(element.ElementId).Append('\n');
     }
+
+    private static string? FirstText(params string?[] texts) => texts.FirstOrDefault(text => !string.IsNullOrEmpty(text));
 }

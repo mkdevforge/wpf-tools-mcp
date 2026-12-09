@@ -801,7 +801,7 @@ public sealed partial class AutomationController
         long windowHandle,
         UiaLocatorAmbiguousException exception)
     {
-        const int maxCandidates = 5;
+        const int maxCandidates = 10;
         var candidates = new List<ResolveElementCandidate>(
             Math.Min(maxCandidates, exception.Candidates.Count));
         var candidateUnavailable = false;
@@ -1092,19 +1092,26 @@ public sealed partial class AutomationController
 
         foreach (var candidate in EnumerateSelfAndDescendantsDepthFirst(window, controlWalker))
         {
-            var score = ScoreUiaCandidateForWpfHandle(candidate, handle);
-            if (score <= 0)
+            try
             {
-                continue;
-            }
+                var score = ScoreUiaCandidateForWpfHandle(candidate, handle);
+                if (score <= 0)
+                {
+                    continue;
+                }
 
-            var xpath = ComputeXPath(window, candidate, rawWalker);
-            if (string.Equals(xpath, handle.XPath, StringComparison.OrdinalIgnoreCase))
+                var xpath = ComputeXPath(window, candidate, rawWalker);
+                if (string.Equals(xpath, handle.XPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    score += 50;
+                }
+
+                ranked.Add((candidate, xpath, score));
+            }
+            catch (Exception ex) when (IsUiaElementRemoved(ex))
             {
-                score += 50;
+                // The application removed another element during the scan.
             }
-
-            ranked.Add((candidate, xpath, score));
         }
 
         if (ranked.Count == 0 && !string.IsNullOrWhiteSpace(handle.XPath))
@@ -1130,6 +1137,8 @@ public sealed partial class AutomationController
 
         var ordered = ranked
             .OrderByDescending(c => c.Score)
+            // UI Automation can keep the element of a control that the application removed. It has no bounds.
+            .ThenBy(c => HasLiveBounds(c.Element) ? 0 : 1)
             .ThenBy(c => GetXPathDepth(c.XPath))
             .ThenBy(c => c.XPath, StringComparer.Ordinal)
             .ToArray();
@@ -1147,14 +1156,25 @@ public sealed partial class AutomationController
             var selected = ordered[0];
             var mappingCandidates = ties
                 .Take(MaximumUiaMappingCandidates)
-                .Select(candidate => new UiaMappingCandidate(
-                    ElementType: candidate.Element.ControlType.ToString(),
-                    AutomationId: GetAutomationId(candidate.Element),
-                    Name: GetName(candidate.Element),
-                    ClassName: GetClassName(candidate.Element),
-                    Bounds: ToRect(candidate.Element.BoundingRectangle),
-                    XPath: ToUiaXPath(candidate.XPath),
-                    Score: candidate.Score))
+                .Select(candidate =>
+                {
+                    try
+                    {
+                        return new UiaMappingCandidate(
+                            ElementType: candidate.Element.ControlType.ToString(),
+                            AutomationId: GetAutomationId(candidate.Element),
+                            Name: GetName(candidate.Element),
+                            ClassName: GetClassName(candidate.Element),
+                            Bounds: ToRect(candidate.Element.BoundingRectangle),
+                            XPath: ToUiaXPath(candidate.XPath),
+                            Score: candidate.Score);
+                    }
+                    catch (Exception ex) when (IsUiaElementRemoved(ex))
+                    {
+                        return null;
+                    }
+                })
+                .OfType<UiaMappingCandidate>()
                 .ToArray();
             return new WpfUiaResolution(
                 selected.Element,
@@ -1290,6 +1310,19 @@ public sealed partial class AutomationController
 
     private static bool HasUsableBounds(Rect bounds) =>
         bounds.Width > 0 && bounds.Height > 0;
+
+    /// <summary>False for an element that the application removed. UI Automation can still show it.</summary>
+    private static bool HasLiveBounds(AutomationElement element)
+    {
+        try
+        {
+            return HasUsableBounds(ToRect(element.BoundingRectangle));
+        }
+        catch (Exception ex) when (IsUiaElementRemoved(ex))
+        {
+            return false;
+        }
+    }
 
     private static int GetXPathDepth(string xpath) =>
         string.IsNullOrWhiteSpace(xpath) ? int.MaxValue : xpath.Count(c => c == '/');

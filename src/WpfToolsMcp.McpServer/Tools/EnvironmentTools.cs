@@ -16,6 +16,6 @@ public static class EnvironmentTools
         McpToolErrors.RunAsync(async () =>
             await ServerEnvironmentDiagnostics.CollectAsync(cancellationToken).ConfigureAwait(false) with
             {
-                VmLease = server.Services?.GetService<VmLease>()?.GetInfo(server.SessionId)
+                VmLease = server.Services?.GetService<VmLease>() is { } lease ? lease.GetInfo(server.SessionId) ?? VmLeaseInfo.Free : null
             });
 }

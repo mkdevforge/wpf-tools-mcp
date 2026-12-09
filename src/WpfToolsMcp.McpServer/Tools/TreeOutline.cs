@@ -11,7 +11,8 @@ internal static class TreeOutline
 {
     public const string ParameterDescription =
         "Return the tree as text in 'outline', one short line per element, instead of nested JSON. Use it for large trees. " +
-        "Each line starts with the XPath segment of the element, so the XPath is the segments of its parents and its own";
+        "Each line starts with the XPath segment of the element, so the XPath is the segments of its parents and its own. " +
+        "Then come id=<automationId> and the name in quotes";
 
     internal const int MaxChars = 30_000;
 
@@ -69,7 +70,7 @@ internal static class TreeOutline
         text.Append(' ', depth * 2).Append(depth == 0 ? line.XPath : line.XPath[(line.XPath.LastIndexOf('/') + 1)..]);
         if (!string.IsNullOrEmpty(line.AutomationId))
         {
-            text.Append(" #").Append(Shorten(line.AutomationId));
+            text.Append(" id=").Append(Shorten(line.AutomationId));
         }
 
         if (!string.IsNullOrEmpty(line.Name) && line.Name != line.AutomationId)

@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Input;
 using WpfToolsMcp.Contracts;
@@ -86,11 +87,13 @@ public sealed partial class AutomationController
             effects.MarkMouseInput(cursorMoved: true);
             await Task.Delay(Math.Max(request.DwellMs, UiDelayMs), cancellationToken).ConfigureAwait(false);
 
-            var popups = GetOpenPopups(windowHandle);
-            trace?.SetSummary($"x={point.X} y={point.Y} notches={request.WheelNotches ?? 0} popups={popups.Count}");
+            var popups = GetOpenPopups(windowHandle)
+                .Select(popup => request.WheelNotches is null ? popup with { Text = GetPopupText(popup.Handle) } : popup)
+                .ToArray();
+            trace?.SetSummary($"x={point.X} y={point.Y} notches={request.WheelNotches ?? 0} popups={popups.Length}");
             return new PointerResponse(point.X, point.Y, effects.ToContract())
             {
-                Popups = popups.Count > 0 ? popups : null
+                Popups = popups.Length > 0 ? popups : null
             };
         }
         catch (Exception ex)
@@ -101,6 +104,31 @@ public sealed partial class AutomationController
         finally
         {
             trace?.Dispose();
+        }
+    }
+
+    /// <summary>A tooltip shows its text only while the mouse stays, so the result of hover has it.</summary>
+    private string? GetPopupText(long popupHandle)
+    {
+        const int maxNodes = 200;
+        const int maxLength = 1_000;
+        try
+        {
+            var automation = EnsureAutomation();
+            var popup = FindWindowByHandle(EnsureAttached(), automation, popupHandle);
+            // A native tooltip has its text in the name of the popup window.
+            var texts = EnumerateSelfAndDescendantsDepthFirst(popup, automation.TreeWalkerFactory.GetControlViewWalker())
+                .Take(maxNodes)
+                .Select(GetName)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Distinct(StringComparer.Ordinal);
+            var text = string.Join('\n', texts);
+            return text.Length == 0 ? null : text.Length <= maxLength ? text : text[..maxLength];
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or TimeoutException || IsUiaElementRemoved(ex))
+        {
+            // The popup closed.
+            return null;
         }
     }
 
@@ -184,7 +212,7 @@ public sealed partial class AutomationController
         }
 
         TryScrollIntoView(element);
-        return (window, () => Task.FromResult(GetUiaHitPoint(automation, window, element, GetClickPoint(element), operation)));
+        return (window, () => GetUiaHitPointAsync(window, element, GetClickPoint(element), operation, cancellationToken));
     }
 
     private async Task<Point> GetWpfPointAsync(

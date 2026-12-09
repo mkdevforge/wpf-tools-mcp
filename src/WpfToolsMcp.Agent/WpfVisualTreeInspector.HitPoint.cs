@@ -22,6 +22,11 @@ internal static partial class WpfVisualTreeInspector
         GetWpfHitPointRequest request,
         CancellationToken cancellationToken)
     {
+        if (request.Uia is { } uia)
+        {
+            return GetHitPointForUia(request.WindowHandle, uia, cancellationToken);
+        }
+
         var window = ResolveWindow(request.WindowHandle);
         using var treeService = new VisualTreeService();
         var element = !string.IsNullOrWhiteSpace(request.ElementId)
@@ -65,6 +70,73 @@ internal static partial class WpfVisualTreeInspector
         {
             CoveredBy = isCovered ? centerHit.GetType().Name + DescribeLabel(centerHit) : null
         };
+    }
+
+    /// <summary>
+    /// Finds a point in the bounds of a UI Automation element where the mouse reaches it. The element is the
+    /// automation peer of the element at the point, or of an ancestor. Only the chain of each point is read, so the
+    /// size of the window does not matter.
+    /// </summary>
+    private static GetWpfHitPointResponse GetHitPointForUia(long windowHandle, UiaMappingSource uia, CancellationToken cancellationToken)
+    {
+        var source = ResolveHwndSource(windowHandle);
+        if (source.RootVisual is not UIElement root || uia.Bounds is not { Width: > 0, Height: > 0 } bounds)
+        {
+            throw Unmatched();
+        }
+
+        var middle = new WpfPoint(bounds.X + bounds.Width / 2.0, bounds.Y + bounds.Height / 2.0);
+        var grid =
+            from row in Enumerable.Range(0, HitPointGridSize)
+            from column in Enumerable.Range(0, HitPointGridSize)
+            let point = new WpfPoint(
+                bounds.X + bounds.Width * (column + 0.5) / HitPointGridSize,
+                bounds.Y + bounds.Height * (row + 0.5) / HitPointGridSize)
+            orderby (point - middle).LengthSquared
+            select point;
+        foreach (var candidate in grid.Prepend(middle))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var screen = new WpfPoint(Math.Floor(candidate.X), Math.Floor(candidate.Y));
+            var local = root.PointFromScreen(screen);
+            if (local.X < 0 || local.Y < 0 || local.X >= root.RenderSize.Width || local.Y >= root.RenderSize.Height)
+            {
+                continue;
+            }
+
+            for (var current = HitTestVisible(root, local); current is not null; current = VisualTreeHelper.GetParent(current))
+            {
+                if (TryProjectAutomationPeer(current, out var projected) == AutomationPeerProjectionResult.Available &&
+                    IsPeerOf(projected, uia))
+                {
+                    return new GetWpfHitPointResponse((int)screen.X, (int)screen.Y, source.Handle.ToInt64());
+                }
+            }
+        }
+
+        throw Unmatched();
+
+        static InvalidOperationException Unmatched() =>
+            AgentToolError.InvalidOperation(
+                "wpf_hit_point_unmatched",
+                "wpf_hit_point_unmatched: no point in the bounds of the UI Automation element reaches its WPF element.");
+    }
+
+    /// <summary>The bounds of a peer are the bounds that UI Automation reports, in the same screen pixels.</summary>
+    private static bool IsPeerOf(AutomationPeerProjection peer, UiaMappingSource uia)
+    {
+        if (!string.Equals(peer.ControlType, uia.ControlType, StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(uia.AutomationId) && !string.Equals(peer.AutomationId, uia.AutomationId, StringComparison.Ordinal) ||
+            peer.Bounds is not { } bounds)
+        {
+            return false;
+        }
+
+        const double tolerance = 2;
+        return Math.Abs(bounds.X - uia.Bounds.X) <= tolerance &&
+               Math.Abs(bounds.Y - uia.Bounds.Y) <= tolerance &&
+               Math.Abs(bounds.Width - uia.Bounds.Width) <= tolerance &&
+               Math.Abs(bounds.Height - uia.Bounds.Height) <= tolerance;
     }
 
     private static IEnumerable<WpfPoint> GetHitPointCandidates(UIElement target, UIElement root)

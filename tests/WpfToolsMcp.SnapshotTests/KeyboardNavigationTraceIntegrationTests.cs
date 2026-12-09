@@ -46,7 +46,7 @@ public sealed class KeyboardNavigationTraceIntegrationTests
                 Assert.That(response.Start?.Uia?.AutomationId, Is.EqualTo("FocusProbe_NavigationStart"));
                 Assert.That(response.Start?.Wpf, Is.Null);
                 Assert.That(response.Steps, Has.Count.EqualTo(2));
-                Assert.That(response.Steps[0].Focus?.Uia?.AutomationId, Is.EqualTo("FocusProbe_NavigationDestination"));
+                Assert.That(response.Steps![0].Focus?.Uia?.AutomationId, Is.EqualTo("FocusProbe_NavigationDestination"));
                 Assert.That(response.Steps[0].MethodUsed, Is.EqualTo("physical_tab"));
                 Assert.That(response.Steps[1].Focus?.Uia?.AutomationId, Is.EqualTo("FocusProbe_NavigationStart"));
                 Assert.That(response.StopReason, Is.EqualTo(KeyboardNavigationStopReason.CycleDetected));

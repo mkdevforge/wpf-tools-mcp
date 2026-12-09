@@ -21,7 +21,7 @@ public sealed record ScreenshotCorrelationOptions(
     int MaxNodes = 10_000,
     bool IncludeAncestors = false,
     int MaxAncestors = 4,
-    bool Annotate = true);
+    bool Annotate = false);
 
 public sealed record ScreenshotCorrelationPoint(int X, int Y);
 

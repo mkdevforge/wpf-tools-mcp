@@ -365,6 +365,7 @@ internal static class AgentServer
                             Result: JsonSerializer.SerializeToNode(response, JsonOptions));
                     }, request.Id, cancellationToken);
                 case AgentProtocolCapabilities.GetHitPoint:
+                case AgentProtocolCapabilities.GetHitPointForUia:
                     return await RunOnUiAsync(() =>
                     {
                         var typedRequest = request.Params?.Deserialize<GetWpfHitPointRequest>(JsonOptions)

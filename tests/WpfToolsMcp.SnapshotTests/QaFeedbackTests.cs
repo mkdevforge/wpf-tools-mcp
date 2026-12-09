@@ -59,6 +59,41 @@ public sealed class QaFeedbackTests
     }
 
     [Test]
+    public void A_result_has_the_duration_of_the_call_and_its_schema_allows_it()
+    {
+        var result = new ModelContextProtocol.Protocol.CallToolResult
+        {
+            Content = [new ModelContextProtocol.Protocol.TextContentBlock { Text = "{\"a\":1}" }],
+            StructuredContent = System.Text.Json.JsonDocument.Parse("{\"a\":1}").RootElement
+        };
+        var error = new ModelContextProtocol.Protocol.CallToolResult
+        {
+            IsError = true,
+            Content = [new ModelContextProtocol.Protocol.TextContentBlock { Text = "{\"error\":{}}" }],
+            StructuredContent = System.Text.Json.JsonDocument.Parse("{\"error\":{}}").RootElement
+        };
+        var tool = new ModelContextProtocol.Protocol.Tool
+        {
+            Name = "t",
+            OutputSchema = System.Text.Json.JsonDocument.Parse(
+                "{\"type\":\"object\",\"oneOf\":[{\"type\":\"object\",\"properties\":{\"a\":{},\"error\":{\"type\":\"string\"}}},{\"type\":\"object\",\"required\":[\"error\"],\"properties\":{\"error\":{\"type\":\"object\"}}}]}").RootElement
+        };
+
+        ToolDurationFilter.AddDuration(result, 42);
+        ToolDurationFilter.AddDuration(error, 42);
+        ToolDurationFilter.AddToSchema(tool);
+        var schema = System.Text.Json.Nodes.JsonNode.Parse(tool.OutputSchema!.Value.GetRawText())!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.StructuredContent!.Value.GetProperty("callDurationMs").GetInt64(), Is.EqualTo(42));
+            Assert.That(((ModelContextProtocol.Protocol.TextContentBlock)result.Content[0]).Text, Is.EqualTo("{\"a\":1,\"callDurationMs\":42}"));
+            Assert.That(error.StructuredContent!.Value.TryGetProperty("callDurationMs", out _), Is.False);
+            Assert.That(schema["oneOf"]![0]!["properties"]!["callDurationMs"], Is.Not.Null);
+            Assert.That(schema["oneOf"]![1]!["properties"]!["callDurationMs"], Is.Null);
+        });
+    }
+
+    [Test]
     public void An_outline_has_one_line_per_element_and_reports_a_cut()
     {
         static TreeNode Node(string xpath, string? id, string? name, params TreeNode[] children) =>
@@ -73,7 +108,7 @@ public sealed class QaFeedbackTests
             Node("/Window", null, null, Enumerable.Range(1, 5_000).Select(i => Node($"/Window/Button[{i}]", null, null)).ToArray()),
             5_001, 5_001, false));
 
-        Assert.That(small.Outline, Is.EqualTo("/Window/Grid\n  Button[2] #Save \"Save all\"\n"));
+        Assert.That(small.Outline, Is.EqualTo("/Window/Grid\n  Button[2] id=Save \"Save all\"\n"));
         Assert.That(small.Root.Children, Is.Empty);
         Assert.That(small.Truncated, Is.False);
         Assert.That(large.Outline, Has.Length.LessThanOrEqualTo(TreeOutline.MaxChars));

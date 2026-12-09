@@ -121,7 +121,8 @@ For a nested view-model value, pass dotted `propertyPaths` to `get_data_context`
 instead of serializing the surrounding object graph. Both operations have hard
 request limits and reject malformed or unbounded input. Without paths, the result
 lists all public properties of the `DataContext`: simple values in full,
-collections with their item count, and other objects with their type.
+collections with their item count, and the simple values of nested objects. With
+`maxDepth: 2`, nested objects show only their type.
 
 ## Use locators deliberately
 
@@ -140,15 +141,20 @@ when one field is not unique:
 }
 ```
 
-Strict resolution is the default. An ambiguous result includes bounded
-candidates instead of choosing one. `index` is zero-based for match selection.
-XPath child indexes are one-based, as in `/Window/Grid/Button[2]`. They count
-hidden siblings too.
+Strict resolution is the default. An ambiguous result lists the choices with
+their XPaths instead of choosing one. `index` is zero-based. It counts the
+matches in the order of the tree, which is the order of `find_elements` and of
+the choices in an error. XPath child indexes are one-based, as in
+`/Window/Grid/Button[2]`. They count hidden siblings too. A WPF `className` is
+the full name of the type, but a name without a namespace also matches.
 
 `click_element`, `invoke`, `hover`, `mouse_wheel`, `select_item`, `list_items`,
 `resolve_element`, and `get_element_properties` also search open menus, drop-down
-lists, and tooltips of the window. For other tools, use the `elementId`, or the
-popup handle from `list_windows`.
+lists, and tooltips of the window. `find_elements` with backend `Auto` and no
+`root` lists their matches in `popupMatches` when the WPF agent searched the
+window. These matches come from
+UI Automation, and their XPaths start at the popup window. For other tools, use
+the `elementId`, or the popup handle from `list_windows`.
 
 `resolve_element` returns a reusable `elementId`. This avoids repeating a tree
 scan and preserves the resolved UIA or WPF backend. An element ID is not a
@@ -200,6 +206,10 @@ point, does not click, and leaves the pointer there. Use `mouse_wheel` to zoom o
 scroll with the wheel. `drag` starts at an element or at `fromX` and `fromY`.
 The mouse goes to a point that belongs to the element. If another element covers
 the target, the tool fails with `mouse_target_occluded` and names that element.
+In a WPF window with a connected agent, WPF hit testing finds the point, also for
+an element from UI Automation. So an element that is hidden or does not take the
+mouse, such as an empty overlay, does not cover the target. The result of
+`hover` lists the open popups with their text, such as the text of a tooltip.
 These tools, `mouse_click`, `type_text`, and `send_keys` may require foreground
 activation and physical desktop input. In `effects`, `foregroundActivated` is
 `true` only if the call had to put the window in front.
@@ -212,7 +222,9 @@ report the effects that occurred.
 After an action, verify a concrete postcondition. Useful choices are:
 
 - `wait_for` for visibility, enabled state, text, focus, window state, bounds,
-  or a structured combination of conditions
+  or a structured combination of conditions. The condition `Hidden` waits until
+  no element that matches is visible, for example until a progress indicator
+  closes
 - `get_element_properties` or a focused WPF diagnostic
 - `take_screenshot` for rendered output
 - `find_elements` when an action creates or removes controls. With
@@ -249,9 +261,15 @@ or a visual change triggered outside the call. It does not trigger the change
 for you.
 
 Screenshot correlation examines a bounded point or region and returns ranked
-WPF and UIA candidates plus an annotated artifact. Pixel overlap alone does not
-prove element identity. Inspect the score, evidence, ambiguity, and truncation
-fields.
+WPF and UIA candidates. With `annotate: true`, it also draws the candidates on
+the screenshot. Pixel overlap alone does not prove element identity. Inspect the
+score, evidence, ambiguity, and truncation fields. The WPF backend finds the
+element at a point with WPF hit testing. UI Automation uses the bounds of the
+elements, so its direct hit can be an element that is not visible, such as an
+empty overlay. `Auto` uses WPF when the agent is connected.
+
+`take_screenshot_sequence` with `includeImage: true` returns at most 12 frames
+at equal steps, each at most 640 pixels wide or high.
 
 ## Capture related diagnostics together
 
@@ -304,6 +322,9 @@ collection at exactly its limit does not by itself prove that data was omitted,
 so use the explicit truncation fields. When a response has both
 `truncatedReason` and `truncatedReasons`, the singular field is the first reason
 kept for compatibility.
+
+Each result without an error has `callDurationMs`, the time in which the server
+ran the call. A client on another machine also waits for the network.
 
 Tool errors use a stable `error.code`. The `detail`, cause, and target exception
 text explain the observed failure but are not stable programmatic identifiers.

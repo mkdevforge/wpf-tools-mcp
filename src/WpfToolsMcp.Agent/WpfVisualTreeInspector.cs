@@ -745,17 +745,33 @@ internal static partial class WpfVisualTreeInspector
     }
 
     /// <summary>Lists the elements with the index that selects each of them.</summary>
-    private static string DescribeLocatorMatches(IReadOnlyList<(DependencyObject Element, string XPath)> ordered)
+    /// <summary>The XPath of a choice is a locator for it. The server shows 1024 characters of the message.</summary>
+    private static string DescribeLocatorMatches(IReadOnlyList<(DependencyObject Element, string XPath)> matches)
     {
-        const int maxMatches = 5;
-        var choices = ordered.Take(maxMatches).Select((match, index) =>
+        const int maxMatches = 10;
+        const int maxLength = 800;
+        var text = new System.Text.StringBuilder();
+        var shown = 0;
+        foreach (var (element, xpath) in matches.Take(maxMatches))
         {
-            var bounds = GetVisibleRank(match.Element) == 0 ? GetBoundsWpf(match.Element) : null;
-            var place = bounds is null ? "not visible" : $"at {bounds.X},{bounds.Y} {bounds.Width}x{bounds.Height}";
-            return $"[{index}] {match.Element.GetType().Name}{DescribeLabel(match.Element)} {place}";
-        });
-        return string.Join(", ", choices) + (ordered.Count > maxMatches ? $", and {ordered.Count - maxMatches} more" : "");
+            var choice = $"[{shown}] {element.GetType().Name}{DescribeLabel(element)}"
+                + (GetVisibleRank(element) == 0 ? "" : " (not visible)")
+                + $" {xpath}";
+            if (shown > 0 && text.Length + choice.Length > maxLength)
+            {
+                break;
+            }
+
+            text.Append(shown++ == 0 ? "" : ", ").Append(choice);
+        }
+
+        return text + (matches.Count > shown ? $", and {matches.Count - shown} more" : "");
     }
+
+    /// <summary>The class name of a WPF element is the full name of its type. A name without a namespace also matches.</summary>
+    private static bool MatchesClassName(Type type, string className) =>
+        string.Equals(type.FullName, className, StringComparison.Ordinal) ||
+        !className.Contains('.') && string.Equals(type.Name, className, StringComparison.Ordinal);
 
     private static string DescribeLabel(DependencyObject item)
     {
@@ -1658,13 +1674,7 @@ internal static partial class WpfVisualTreeInspector
                 "wpf_resolve:not_found: Locator did not match any elements.");
         }
 
-        if (matches.Count == 1)
-        {
-            return matches[0];
-        }
-
-        var ordered = OrderMatchesForLocator(matches, locator);
-
+        // The index counts the matches in the order of the tree, which is the order of find_elements.
         if (locator.Index is int index)
         {
             if (index < 0)
@@ -1672,26 +1682,31 @@ internal static partial class WpfVisualTreeInspector
                 throw new ArgumentOutOfRangeException(nameof(locator), "index must be >= 0.");
             }
 
-            if (index >= ordered.Count)
+            if (index >= matches.Count)
             {
                 throw AgentToolError.InvalidOperation(
                     "wpf_resolve:not_found",
-                    $"wpf_resolve:not_found: Locator index {index} is out of range (found {ordered.Count}).");
+                    $"wpf_resolve:not_found: Locator index {index} is out of range (found {matches.Count}).");
             }
 
-            return ordered[index];
+            return matches[index];
+        }
+
+        if (matches.Count == 1)
+        {
+            return matches[0];
         }
 
         if (locator.Strict)
         {
             throw AgentToolError.Mark(
                 new WpfLocatorAmbiguousException(
-                    $"Locator is ambiguous (found {matches.Count}). Provide 'index' to disambiguate. Choices: {DescribeLocatorMatches(ordered)}.",
-                    ordered),
+                    $"Locator is ambiguous (found {matches.Count}). Provide 'index' to disambiguate. Choices: {DescribeLocatorMatches(matches)}.",
+                    matches),
                 "wpf_resolve:ambiguous");
         }
 
-        return ordered[0];
+        return OrderMatchesForLocator(matches, locator)[0];
     }
 
     private static IReadOnlyList<(DependencyObject Element, string XPath)> OrderMatchesForLocator(
@@ -2020,7 +2035,7 @@ internal static partial class WpfVisualTreeInspector
         if (!string.IsNullOrWhiteSpace(locator.ClassName))
         {
             var actual = element.GetType().FullName;
-            if (!string.Equals(actual, locator.ClassName, StringComparison.Ordinal))
+            if (!MatchesClassName(element.GetType(), locator.ClassName))
             {
                 errors.Add($"className expected '{locator.ClassName}' actual '{actual ?? ""}'");
             }
@@ -2116,8 +2131,7 @@ internal static partial class WpfVisualTreeInspector
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(locator.ClassName) &&
-            !string.Equals(element.GetType().FullName, locator.ClassName, StringComparison.Ordinal))
+        if (!string.IsNullOrWhiteSpace(locator.ClassName) && !MatchesClassName(element.GetType(), locator.ClassName))
         {
             return false;
         }
@@ -2221,7 +2235,7 @@ internal static partial class WpfVisualTreeInspector
         ResolveWpfElementRequest request,
         CancellationToken cancellationToken)
     {
-        const int maxCandidates = 5;
+        const int maxCandidates = 10;
 
         var window = ResolveWindow(request.WindowHandle);
         var resolvedWindowHandle = new WindowInteropHelper(window).Handle.ToInt64();

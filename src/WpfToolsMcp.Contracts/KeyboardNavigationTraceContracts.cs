@@ -73,13 +73,13 @@ public sealed record TraceKeyboardNavigationResponse(
     long WindowHandleUsed,
     KeyboardNavigationDirection Direction,
     KeyboardNavigationTraceMode ModeUsed,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] KeyboardNavigationFocusObservation? Start,
-    IReadOnlyList<KeyboardNavigationTraceStep> Steps,
     KeyboardNavigationStopReason StopReason,
     KeyboardNavigationRestoration Restoration,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] KeyboardNavigationFocusObservation? Start = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<KeyboardNavigationTraceStep>? Steps = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null)
 {
-    /// <summary>The start and the steps as text. Then <see cref="Start"/> and <see cref="Steps"/> are empty.</summary>
+    /// <summary>The start and the steps as text. Then <see cref="Start"/> and <see cref="Steps"/> are null.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Outline { get; init; }
 }
