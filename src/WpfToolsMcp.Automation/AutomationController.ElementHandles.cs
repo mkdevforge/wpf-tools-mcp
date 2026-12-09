@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Runtime.InteropServices;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using WpfToolsMcp.AgentProtocol;
@@ -551,14 +552,46 @@ public sealed partial class AutomationController
         InteractiveMode interactiveMode,
         CancellationToken cancellationToken)
     {
+        var search = await SearchWpfLocatorTargetForAutoAsync(
+            window,
+            locator,
+            timeoutMs,
+            pollIntervalMs,
+            stableMs,
+            visibleOnly,
+            includeOffViewport,
+            interactiveOnly,
+            interactiveMode,
+            cancellationToken).ConfigureAwait(false);
+        return search.Target;
+    }
+
+    /// <summary>
+    /// Result of an Auto WPF locator search. <see cref="SearchedWindow"/> is true only when the agent searched the
+    /// whole window, so that no target means that the window has no match.
+    /// </summary>
+    private readonly record struct WpfAutoLocatorSearch(ResolvedWpfLocatorTarget? Target, bool SearchedWindow);
+
+    private async Task<WpfAutoLocatorSearch> SearchWpfLocatorTargetForAutoAsync(
+        Window window,
+        ElementLocator locator,
+        int timeoutMs,
+        int pollIntervalMs,
+        int stableMs,
+        bool visibleOnly,
+        bool includeOffViewport,
+        bool interactiveOnly,
+        InteractiveMode interactiveMode,
+        CancellationToken cancellationToken)
+    {
         if (GetAutoBackendRoute(window, locator) == AutoBackendRoute.Uia)
         {
-            return null;
+            return default;
         }
 
         if (await EnsureAgentConnectedForAutoAsync(cancellationToken).ConfigureAwait(false) is null)
         {
-            return null;
+            return default;
         }
 
         var windowHandle = window.Properties.NativeWindowHandle.Value.ToInt64();
@@ -592,15 +625,15 @@ public sealed partial class AutomationController
         }
         catch (InvalidOperationException ex) when (IsAutoWpfLocatorMiss(ex))
         {
-            return null;
+            return new WpfAutoLocatorSearch(null, SearchedWindow: true);
         }
         catch (InvalidOperationException ex) when (IsPerWindowAutoWpfMiss(ex))
         {
-            return null;
+            return default;
         }
         catch (Exception ex) when (ShouldFallbackFromAutoWpfResolveFailure(ex, IsAgentConnected))
         {
-            return null;
+            return default;
         }
 
         var elementId = _elementHandles.RegisterWpf(
@@ -613,7 +646,7 @@ public sealed partial class AutomationController
             element.ClassName,
             element.Bounds);
 
-        return new ResolvedWpfLocatorTarget(elementId, RequireHandle(elementId));
+        return new WpfAutoLocatorSearch(new ResolvedWpfLocatorTarget(elementId, RequireHandle(elementId)), SearchedWindow: true);
     }
 
     private static bool IsAutoWpfLocatorMiss(InvalidOperationException ex)
@@ -727,17 +760,34 @@ public sealed partial class AutomationController
             return root.XPath.Trim();
         }
 
-        var resolved = await ResolveWpfElementRefAsync(
-            root,
-            windowHandle,
-            visibleOnly: false,
-            includeOffViewport: true,
-            interactiveOnly: false,
-            interactiveMode: InteractiveMode.Heuristic,
-            cancellationToken).ConfigureAwait(false);
+        // As for the other locators, a visible element comes first, so a hidden copy does not make the root ambiguous.
+        try
+        {
+            return (await ResolveAsync(visibleOnly: true).ConfigureAwait(false)).XPath;
+        }
+        catch (InvalidOperationException ex) when (IsWaitableWpfNotFound(ex))
+        {
+            return (await ResolveAsync(visibleOnly: false).ConfigureAwait(false)).XPath;
+        }
 
-        return resolved.XPath;
+        Task<ElementRef> ResolveAsync(bool visibleOnly) =>
+            ResolveWpfElementRefAsync(
+                root,
+                windowHandle,
+                visibleOnly,
+                includeOffViewport: true,
+                interactiveOnly: false,
+                interactiveMode: InteractiveMode.Heuristic,
+                cancellationToken);
     }
+
+    /// <summary>The warning when Auto uses UI Automation because the WPF agent could not use the root.</summary>
+    private static string DescribeAutoRootFallback(Exception exception, FailureInfo failure) =>
+        exception is InvalidOperationException invalidOperation && IsAutoWpfLocatorAmbiguous(invalidOperation)
+            ? "backend=auto: the root locator matches more than one WPF element; used UIA. Set the index of the root, or use its XPath."
+            : IsAutoWpfScopeMiss(exception)
+                ? "backend=auto: WPF root locator could not be resolved; used UIA."
+                : $"backend=auto: WPF backend unavailable ({failure.Code} at {failure.Stage}); used UIA.";
 
     private static (bool Satisfied, string? FailureReason) CheckStableBounds(
         Rect? bounds,
@@ -1090,7 +1140,7 @@ public sealed partial class AutomationController
     {
         var ranked = new List<(AutomationElement Element, string XPath, int Score)>();
 
-        foreach (var candidate in EnumerateSelfAndDescendantsDepthFirst(window, controlWalker))
+        foreach (var candidate in EnumerateCandidatesForWpfHandle(window, controlWalker, handle))
         {
             try
             {
@@ -1135,16 +1185,27 @@ public sealed partial class AutomationController
             throw new InvalidOperationException($"stale_element: not_found for '{elementId}'. Call resolve_element again.");
         }
 
+        // UI Automation can keep the element of a control that the application removed. It has no bounds, so of two
+        // elements with the same score, the one with bounds comes first. An element that is scrolled out of view
+        // has no bounds either, so an element without bounds is not excluded. Only the elements with the best score
+        // are read, each one once.
+        var maxScore = ranked.Max(c => c.Score);
+        var live = new Dictionary<object, bool>(ReferenceEqualityComparer.Instance);
+        foreach (var candidate in ranked)
+        {
+            live[candidate.Element] = candidate.Score == maxScore && HasLiveBounds(candidate.Element);
+        }
+
         var ordered = ranked
             .OrderByDescending(c => c.Score)
-            // UI Automation can keep the element of a control that the application removed. It has no bounds.
-            .ThenBy(c => HasLiveBounds(c.Element) ? 0 : 1)
+            .ThenBy(c => live[c.Element] ? 0 : 1)
             .ThenBy(c => GetXPathDepth(c.XPath))
             .ThenBy(c => c.XPath, StringComparer.Ordinal)
             .ToArray();
 
         var bestScore = ordered[0].Score;
-        var ties = ordered.TakeWhile(c => c.Score == bestScore).ToArray();
+        var bestIsLive = live[ordered[0].Element];
+        var ties = ordered.TakeWhile(c => c.Score == bestScore && live[c.Element] == bestIsLive).ToArray();
         if (ties.Length > 1)
         {
             if (!allowAmbiguous)
@@ -1189,6 +1250,35 @@ public sealed partial class AutomationController
         }
 
         return new WpfUiaResolution(ordered[0].Element, ordered[0].XPath, UiaMapping: null);
+    }
+
+    /// <summary>
+    /// Only an element with the automation ID of the handle can match it. UI Automation then searches in the process
+    /// of the application, in one call, which is much faster than a walk of a large window. The search uses the
+    /// same elements as the control view.
+    /// </summary>
+    private static IEnumerable<AutomationElement> EnumerateCandidatesForWpfHandle(
+        Window window,
+        ITreeWalker controlWalker,
+        ElementHandle handle)
+    {
+        if (string.IsNullOrWhiteSpace(handle.AutomationId))
+        {
+            return EnumerateSelfAndDescendantsDepthFirst(window, controlWalker);
+        }
+
+        var automation = window.Automation;
+        var condition = automation.ConditionFactory.ByAutomationId(handle.AutomationId)
+            .And(new FlaUI.Core.Conditions.PropertyCondition(automation.PropertyLibrary.Element.IsControlElement, true));
+        try
+        {
+            return window.FindAll(FlaUI.Core.Definitions.TreeScope.Subtree, condition);
+        }
+        catch (Exception ex) when (ex is COMException or FlaUI.Core.Exceptions.FlaUIException || IsUiaElementRemoved(ex))
+        {
+            // The application changed its tree during the search. The walk handles each element alone.
+            return EnumerateSelfAndDescendantsDepthFirst(window, controlWalker);
+        }
     }
 
     private static int ScoreUiaCandidateForWpfHandle(AutomationElement element, ElementHandle handle)
@@ -1318,8 +1408,9 @@ public sealed partial class AutomationController
         {
             return HasUsableBounds(ToRect(element.BoundingRectangle));
         }
-        catch (Exception ex) when (IsUiaElementRemoved(ex))
+        catch (Exception ex) when (ex is COMException or FlaUI.Core.Exceptions.FlaUIException || IsUiaElementRemoved(ex))
         {
+            // An element that does not give its bounds cannot show that it is live.
             return false;
         }
     }

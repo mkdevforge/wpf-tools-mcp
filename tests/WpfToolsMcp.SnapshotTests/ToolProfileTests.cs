@@ -430,7 +430,7 @@ public sealed class ToolProfileTests
                 "windowHandle"
             }));
         Assert.That(GetInputPropertyNames(tools["click_element"]), Is.EqualTo(
-            new[] { "clickType", "elementId", "interactionPolicy", "locator", "sessionId" }));
+            new[] { "clickMode", "clickType", "elementId", "interactionPolicy", "locator", "sessionId" }));
         Assert.That(GetInputPropertyNames(tools["type_text"]), Is.EqualTo(
             new[] { "elementId", "interactionPolicy", "locator", "mode", "sessionId", "text" }));
         Assert.That(GetInputPropertyNames(tools["send_keys"]), Is.EqualTo(

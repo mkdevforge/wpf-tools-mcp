@@ -55,7 +55,43 @@ public sealed class QaFeedbackTests
     public void A_screenshot_without_a_readable_file_says_that_the_picture_is_missing()
     {
         var content = ScreenshotImageFilter.CreateContent(Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png"));
-        Assert.That(((ModelContextProtocol.Protocol.TextContentBlock)content).Text, Does.Contain("does not contain the picture"));
+        Assert.That(((ModelContextProtocol.Protocol.TextContentBlock)content.Single()).Text, Does.Contain("does not contain the picture"));
+    }
+
+    [Test]
+    public void A_scaled_picture_comes_with_its_scale()
+    {
+        var large = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+        var small = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+        try
+        {
+            using (var bitmap = new System.Drawing.Bitmap(1920, 1080))
+            {
+                bitmap.Save(large, System.Drawing.Imaging.ImageFormat.Png);
+            }
+
+            using (var bitmap = new System.Drawing.Bitmap(300, 200))
+            {
+                bitmap.Save(small, System.Drawing.Imaging.ImageFormat.Png);
+            }
+
+            var scaled = ScreenshotImageFilter.CreateContent(large);
+            var unscaled = ScreenshotImageFilter.CreateContent(small);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(
+                    ((ModelContextProtocol.Protocol.TextContentBlock)scaled[0]).Text,
+                    Is.EqualTo("The picture is 1280x720 pixels, scaled down from the 1920x1080 screenshot. Multiply a point in the picture by 1.5 to get the point in the screenshot."));
+                Assert.That(scaled[1], Is.InstanceOf<ModelContextProtocol.Protocol.ImageContentBlock>());
+                Assert.That(unscaled.Single(), Is.InstanceOf<ModelContextProtocol.Protocol.ImageContentBlock>());
+            });
+        }
+        finally
+        {
+            File.Delete(large);
+            File.Delete(small);
+        }
     }
 
     [Test]
@@ -69,7 +105,7 @@ public sealed class QaFeedbackTests
         var error = new ModelContextProtocol.Protocol.CallToolResult
         {
             IsError = true,
-            Content = [new ModelContextProtocol.Protocol.TextContentBlock { Text = "{\"error\":{}}" }],
+            Content = [new ModelContextProtocol.Protocol.TextContentBlock { Text = "element_not_found: Locator did not match any element." }],
             StructuredContent = System.Text.Json.JsonDocument.Parse("{\"error\":{}}").RootElement
         };
         var tool = new ModelContextProtocol.Protocol.Tool
@@ -87,10 +123,53 @@ public sealed class QaFeedbackTests
         {
             Assert.That(result.StructuredContent!.Value.GetProperty("callDurationMs").GetInt64(), Is.EqualTo(42));
             Assert.That(((ModelContextProtocol.Protocol.TextContentBlock)result.Content[0]).Text, Is.EqualTo("{\"a\":1,\"callDurationMs\":42}"));
-            Assert.That(error.StructuredContent!.Value.TryGetProperty("callDurationMs", out _), Is.False);
+            Assert.That(error.StructuredContent!.Value.GetProperty("callDurationMs").GetInt64(), Is.EqualTo(42));
+            Assert.That(((ModelContextProtocol.Protocol.TextContentBlock)error.Content[0]).Text, Is.EqualTo("element_not_found: Locator did not match any element. (callDurationMs: 42)"));
             Assert.That(schema["oneOf"]![0]!["properties"]!["callDurationMs"], Is.Not.Null);
             Assert.That(schema["oneOf"]![1]!["properties"]!["callDurationMs"], Is.Null);
         });
+    }
+
+    [Test]
+    public void Ambiguity_choices_give_the_common_start_of_the_xpaths_once()
+    {
+        const string start = "/Window/Border/AdornerDecorator/ContentPresenter/Grid/DockPanel/ContentControl/Grid/ItemsControl/ContentPresenter";
+        var six = Enumerable.Range(1, 6)
+            .Select(i => ($"Path (\"Marker\") {(i == 6 ? "not visible" : "visible")}", (string?)$"{start}[{i}]/Canvas/Path"))
+            .ToArray();
+        var text = AmbiguityChoicesText.Format(six, 6);
+
+        // Without a common start, the XPaths do not fit, but all choices do.
+        var different = Enumerable.Range(1, 6)
+            .Select(i => ("Path", (string?)$"/Window/{new string((char)('A' + i), 200)}/Path"))
+            .ToArray();
+        var many = Enumerable.Range(1, 12).Select(i => ($"Button {i}", (string?)null)).ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(text, Does.StartWith("(XPaths start with /Window/Border/AdornerDecorator/ContentPresenter/Grid/DockPanel/ContentControl/Grid/ItemsControl) "));
+            Assert.That(text, Does.Contain("[0] Path (\"Marker\") visible .../ContentPresenter[1]/Canvas/Path"));
+            Assert.That(text, Does.EndWith("[5] Path (\"Marker\") not visible .../ContentPresenter[6]/Canvas/Path"));
+            Assert.That(text, Has.Length.LessThanOrEqualTo(AmbiguityChoicesText.MaxLength));
+            Assert.That(AmbiguityChoicesText.Format(different, 6), Is.EqualTo("[0] Path, [1] Path, [2] Path, [3] Path, [4] Path, [5] Path"));
+            Assert.That(AmbiguityChoicesText.Format(many, 12), Does.StartWith("[0] Button 1, ").And.EndWith("[9] Button 10, and 2 more"));
+        });
+    }
+
+    [Test]
+    public void A_uia_outline_gives_the_control_type_after_a_class_name()
+    {
+        var tree = new GetUiaTreeResponse(
+            new UiaTreeNode("Window", null, "Main", "MainWindow", "uia:/Window", 2,
+            [
+                new UiaTreeNode("Pane", "Marker", null, "MarkerPresenter", "uia:/Window/MarkerPresenter", 0, []),
+                new UiaTreeNode("Button", "Save", "Save all", null, "uia:/Window/Button", 0, [])
+            ]),
+            3, 3, false);
+
+        Assert.That(
+            TreeOutline.ToOutline(tree).Outline,
+            Is.EqualTo("uia:/Window \"Main\"\n  MarkerPresenter type=Pane id=Marker\n  Button id=Save \"Save all\"\n"));
     }
 
     [Test]

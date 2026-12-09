@@ -1,6 +1,9 @@
+using System.Diagnostics;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using WpfToolsMcp.Contracts;
 using WpfToolsMcp.McpServer;
+using WpfToolsMcp.McpServer.Tools;
 
 namespace WpfToolsMcp.SnapshotTests;
 
@@ -108,6 +111,63 @@ public sealed class VmLeaseTests
 
         // The first client is gone, so the second one gets the VM at once.
         Assert.That(await GetErrorCodeAsync(second, cts.Token), Is.EqualTo("stale_session"));
+    }
+
+    /// <summary>
+    /// "vm check" stops if another client uses the VM. It reads the vmLease of get_server_environment,
+    /// so the test gives the script the JSON that the server writes.
+    /// </summary>
+    [Test]
+    public async Task The_vm_check_is_busy_only_when_another_client_has_the_lease()
+    {
+        var since = new DateTimeOffset(2026, 1, 1, 8, 0, 0, TimeSpan.Zero);
+        JsonNode Lease(VmLeaseInfo info) => JsonSerializer.SerializeToNode(info, ToolSerializerOptions.Value)!;
+        var cases = new (string Name, JsonObject Environment, bool Busy)[]
+        {
+            ("free", new() { ["vmLease"] = Lease(VmLeaseInfo.Free) }, false),
+            ("another client", new() { ["vmLease"] = Lease(new VmLeaseInfo(true, "claude-code 2.0", since, since, HeldByYou: false)) }, true),
+            ("this client", new() { ["vmLease"] = Lease(new VmLeaseInfo(true, "check", since, since, HeldByYou: true)) }, false),
+            ("no lease", new(), false),
+            ("null lease", new() { ["vmLease"] = null }, false),
+            // A server before preview.32 reports a lease only while a client has it, and without "held".
+            ("older server", new() { ["vmLease"] = new JsonObject { ["clientName"] = "claude-code 2.0", ["sinceUtc"] = since, ["lastCallUtc"] = since, ["heldByYou"] = false } }, true)
+        };
+
+        var script = """
+            $ErrorActionPreference = 'Stop'
+            . $env:WPF_QA_COMMON_SCRIPT
+            foreach ($environment in ($env:WPF_QA_ENVIRONMENTS | ConvertFrom-Json)) {
+                $lease = Get-QaOtherLeaseHolder $environment
+                if ($lease) { "busy $($lease.clientName) $($lease.sinceUtc.ToUniversalTime().ToString('HH:mm', [cultureinfo]::InvariantCulture))" } else { 'free' }
+            }
+            """;
+        var start = new ProcessStartInfo("pwsh") { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-Command", script })
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        start.Environment["WPF_QA_COMMON_SCRIPT"] = Path.Combine(RepoRoot.Find(), "scripts", "vm", "WpfQaVm.Common.ps1");
+        start.Environment["WPF_QA_ENVIRONMENTS"] = new JsonArray(cases.Select(c => (JsonNode)c.Environment).ToArray()).ToJsonString();
+        Process process;
+        try
+        {
+            process = Process.Start(start)!;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            Assert.Ignore("PowerShell 7 (pwsh) is not installed. The vm commands run their scripts with it.");
+            return;
+        }
+
+        using var _ = process;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+
+        Assert.That(process.ExitCode, Is.Zero, error);
+        var results = (await output).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Assert.That(results, Is.EqualTo(cases.Select(c => c.Busy ? "busy claude-code 2.0 08:00" : "free")), string.Join(", ", cases.Select(c => c.Name)));
     }
 
     private static async Task<string?> GetErrorCodeAsync(McpTestContext client, CancellationToken cancellationToken)

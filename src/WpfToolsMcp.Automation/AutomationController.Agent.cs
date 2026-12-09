@@ -1608,7 +1608,7 @@ public sealed partial class AutomationController
         {
             return (
                 null,
-                autoInject && GetAutoAgentAttemptSequence() != attemptSequence,
+                GetAutoAgentAttemptSequence() != attemptSequence,
                 GetWpfBackendFailure());
         }
 
@@ -1672,7 +1672,7 @@ public sealed partial class AutomationController
         {
             return (
                 null,
-                autoInject && GetAutoAgentAttemptSequence() != attemptSequence,
+                GetAutoAgentAttemptSequence() != attemptSequence,
                 GetWpfBackendFailure());
         }
 
@@ -2020,58 +2020,106 @@ public sealed partial class AutomationController
         var processIdentity = EnsureAttachedProcessIdentityCurrent(pid);
         var pipeName = AgentPipeName.Compute(processIdentity);
 
-        // Try quick reconnect to an already-injected agent (do not inject here).
+        // Connect to an agent that is already in the application, but do not inject one. Without its pipe there is
+        // nothing to wait for. A busy application can take some time to accept the connection.
+        if (!AgentPipeName.Exists(pipeName))
+        {
+            return null;
+        }
+
+        // Another connection can hold the pipe for a long time. After a timeout, do not wait again for each call.
+        if (DateTimeOffset.UtcNow.UtcTicks < Volatile.Read(ref _passiveConnectPausedUntilUtcTicks))
+        {
+            return null;
+        }
+
+        _ = Interlocked.Increment(ref _agentAutoConnectAttemptSequence);
+        AgentClient connectClient;
         try
         {
-            var connectClient = await AgentClient.ConnectAsync(
+            connectClient = await AgentClient.ConnectAsync(
                 pipeName,
-                timeout: TimeSpan.FromMilliseconds(250),
+                timeout: PassiveAgentConnectTimeout,
                 cancellationToken);
-
-            AgentCapabilitiesResponse capabilities;
-            try
-            {
-                capabilities = await VerifyAgentForAttachedProcessAsync(
-                    connectClient,
-                    pid,
-                    cancellationToken);
-                lock (_agentSync)
-                {
-                    _agentClient = connectClient;
-                    _agentPipeName = pipeName;
-                    _agentPid = pid;
-                    _agentCapabilities = capabilities;
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                await connectClient.DisposeAsync();
-                throw;
-            }
-            catch (Exception ex)
-            {
-                await connectClient.DisposeAsync();
-                SetAutoAgentFailure(
-                    FailureDiagnostics.CreateException(ex, FailureDiagnostics.Stages.Protocol));
-                return null;
-            }
-
-            ClearAutoAgentFailure();
-            return connectClient;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException or OperationCanceledException)
         {
+            return RecordPassiveConnectFailure(ex);
+        }
+
+        AgentCapabilitiesResponse connectedCapabilities;
+        try
+        {
+            connectedCapabilities = await VerifyAgentForAttachedProcessAsync(
+                connectClient,
+                pid,
+                cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await connectClient.DisposeAsync();
+            throw;
+        }
+        catch (Exception ex)
+        {
+            await connectClient.DisposeAsync();
+            SetAutoAgentFailure(
+                FailureDiagnostics.CreateException(ex, FailureDiagnostics.Stages.Protocol));
             return null;
         }
-        catch
+
+        lock (_agentSync)
         {
-            return null;
+            _agentClient = connectClient;
+            _agentPipeName = pipeName;
+            _agentPid = pid;
+            _agentCapabilities = connectedCapabilities;
         }
+
+        ClearAutoAgentFailure();
+        return connectClient;
     }
+
+    /// <summary>The time until which the passive connection does not wait for the pipe again, in UTC ticks.</summary>
+    private long _passiveConnectPausedUntilUtcTicks;
+
+    /// <summary>Each kind of failure of the pipe connection gets its own text, and the cause is kept.</summary>
+    private AgentClient? RecordPassiveConnectFailure(Exception exception)
+    {
+        if (exception is TimeoutException or OperationCanceledException)
+        {
+            Volatile.Write(ref _passiveConnectPausedUntilUtcTicks, DateTimeOffset.UtcNow.Add(PassiveConnectPause).UtcTicks);
+        }
+
+        var (detail, retryable) = exception switch
+        {
+            TimeoutException or OperationCanceledException =>
+                ($"The WPF agent is in the application, but its pipe did not accept a connection within {PassiveAgentConnectTimeout.TotalSeconds:0} seconds.", true),
+            UnauthorizedAccessException =>
+                ("The WPF agent is in the application, but this server may not connect to its pipe. The application can run as another user or as administrator.", false),
+            _ => ($"The WPF agent is in the application, but the connection to its pipe failed: {exception.Message}", true)
+        };
+        SetAutoAgentFailure(
+            FailureDiagnostics.Exception(
+                FailureDiagnostics.Codes.AgentConnectionFailed,
+                FailureDiagnostics.Stages.PipeConnection,
+                detail,
+                retryable,
+                recoveryActions: retryable
+                    ? [FailureDiagnostics.Recovery.Retry, FailureDiagnostics.Recovery.UseUia]
+                    : [FailureDiagnostics.Recovery.UseUia],
+                retryAfterMs: retryable ? (int)PassiveConnectPause.TotalMilliseconds : null,
+                inner: exception));
+        return null;
+    }
+
+    private static readonly TimeSpan PassiveAgentConnectTimeout = TimeSpan.FromSeconds(3);
+
+    private static readonly TimeSpan PassiveConnectPause = TimeSpan.FromSeconds(15);
 
     private async Task<AgentClient> EnsureAgentConnectedAsync(CancellationToken cancellationToken)
     {

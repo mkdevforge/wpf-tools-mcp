@@ -744,29 +744,16 @@ internal static partial class WpfVisualTreeInspector
         return string.Join(", ", choices) + (matches.Length > maxMatches ? $", and {matches.Length - maxMatches} more" : "");
     }
 
-    /// <summary>Lists the elements with the index that selects each of them.</summary>
-    /// <summary>The XPath of a choice is a locator for it. The server shows 1024 characters of the message.</summary>
-    private static string DescribeLocatorMatches(IReadOnlyList<(DependencyObject Element, string XPath)> matches)
-    {
-        const int maxMatches = 10;
-        const int maxLength = 800;
-        var text = new System.Text.StringBuilder();
-        var shown = 0;
-        foreach (var (element, xpath) in matches.Take(maxMatches))
-        {
-            var choice = $"[{shown}] {element.GetType().Name}{DescribeLabel(element)}"
-                + (GetVisibleRank(element) == 0 ? "" : " (not visible)")
-                + $" {xpath}";
-            if (shown > 0 && text.Length + choice.Length > maxLength)
-            {
-                break;
-            }
-
-            text.Append(shown++ == 0 ? "" : ", ").Append(choice);
-        }
-
-        return text + (matches.Count > shown ? $", and {matches.Count - shown} more" : "");
-    }
+    /// <summary>Lists the elements with the index that selects each of them. The XPath of a choice is a locator for it.</summary>
+    private static string DescribeLocatorMatches(IReadOnlyList<(DependencyObject Element, string XPath)> matches) =>
+        AmbiguityChoicesText.Format(
+            matches
+                .Take(AmbiguityChoicesText.MaxChoices)
+                .Select(match => (
+                    $"{match.Element.GetType().Name}{DescribeLabel(match.Element)} {(GetVisibleRank(match.Element) == 0 ? "visible" : "not visible")}",
+                    (string?)match.XPath))
+                .ToArray(),
+            matches.Count);
 
     /// <summary>The class name of a WPF element is the full name of its type. A name without a namespace also matches.</summary>
     private static bool MatchesClassName(Type type, string className) =>
@@ -1005,6 +992,10 @@ internal static partial class WpfVisualTreeInspector
         }
     }
 
+    /// <summary>
+    /// The screen bounds of the element, in pixels, with its transforms. A shape uses the bounds of what it draws:
+    /// a Path on a Canvas often has a layout box that starts at the corner of the Canvas, far from its figure.
+    /// </summary>
     private static ContractRect? GetBoundsWpf(DependencyObject element)
     {
         try
@@ -1014,43 +1005,45 @@ internal static partial class WpfVisualTreeInspector
                 return null;
             }
 
-            var point = ue.PointToScreen(new Point(0, 0));
-            var size = ue.RenderSize;
-            var widthDip = size.Width;
-            var heightDip = size.Height;
+            var local = GetLocalBoundsWpf(ue);
 
-            // Fall back to ActualWidth/ActualHeight when available.
-            if (element is FrameworkElement fe && fe.ActualWidth > 0 && fe.ActualHeight > 0)
-            {
-                widthDip = fe.ActualWidth;
-                heightDip = fe.ActualHeight;
-            }
-
-            var dpiScaleX = 1d;
-            var dpiScaleY = 1d;
-            try
-            {
-                var dpi = VisualTreeHelper.GetDpi(ue);
-                dpiScaleX = dpi.DpiScaleX;
-                dpiScaleY = dpi.DpiScaleY;
-            }
-            catch
-            {
-            }
-
-            var width = widthDip * dpiScaleX;
-            var height = heightDip * dpiScaleY;
-
+            // PointToScreen gives device pixels and applies the transforms of the element and its ancestors.
+            var corners = new[] { local.TopLeft, local.TopRight, local.BottomLeft, local.BottomRight }
+                .Select(ue.PointToScreen)
+                .ToArray();
+            var left = corners.Min(corner => corner.X);
+            var top = corners.Min(corner => corner.Y);
             return new ContractRect(
-                X: (int)Math.Round(point.X),
-                Y: (int)Math.Round(point.Y),
-                Width: (int)Math.Round(width),
-                Height: (int)Math.Round(height));
+                X: (int)Math.Round(left),
+                Y: (int)Math.Round(top),
+                Width: (int)Math.Round(corners.Max(corner => corner.X) - left),
+                Height: (int)Math.Round(corners.Max(corner => corner.Y) - top));
         }
         catch
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// The bounds of the element in its own coordinates. A visible shape uses the bounds of its figure.
+    /// </summary>
+    private static System.Windows.Rect GetLocalBoundsWpf(UIElement element)
+    {
+        var local = new System.Windows.Rect(element.RenderSize);
+        if (element is FrameworkElement fe && fe.ActualWidth > 0 && fe.ActualHeight > 0)
+        {
+            local = new System.Windows.Rect(0, 0, fe.ActualWidth, fe.ActualHeight);
+        }
+
+        // A hidden shape keeps the content bounds of its last drawing.
+        if (element is System.Windows.Shapes.Shape { IsVisible: true } shape &&
+            VisualTreeHelper.GetContentBounds(shape) is { IsEmpty: false, Width: > 0, Height: > 0 } drawn)
+        {
+            local = drawn;
+        }
+
+        return local;
     }
 
     private static ContractRect? TryGetClientBoundsScreen(Window window)

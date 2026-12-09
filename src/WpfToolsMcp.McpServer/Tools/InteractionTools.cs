@@ -540,7 +540,7 @@ public static class InteractionTools
         throw new ArgumentException($"Unknown clickType '{clickType}'. Valid values: single, double, right.");
     }
 
-    private static ClickMode ParseClickMode(string? clickMode)
+    internal static ClickMode ParseClickMode(string? clickMode)
     {
         if (string.IsNullOrWhiteSpace(clickMode))
         {

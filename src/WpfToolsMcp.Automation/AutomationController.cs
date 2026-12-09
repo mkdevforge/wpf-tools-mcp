@@ -969,14 +969,17 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 ? GetAutoBackendRoute(window, request.Locator)
                 : AutoBackendRoute.ProbeWpfThenUia;
 
+            // The WPF agent finds an element in milliseconds, UI Automation in a large window in seconds. Without
+            // autoInject, an agent that is already in the application is used, but not injected.
             if (requestedBackend == InspectionBackend.Auto &&
-                autoInject &&
                 !hasElementId &&
                 request.Locator is not null &&
                 autoBackendRoute != AutoBackendRoute.Uia)
             {
                 var attemptSequence = GetAutoAgentAttemptSequence();
-                var autoClient = await EnsureAgentConnectedForAutoAsync(cancellationToken).ConfigureAwait(false);
+                var autoClient = autoInject
+                    ? await EnsureAgentConnectedForAutoAsync(cancellationToken).ConfigureAwait(false)
+                    : await EnsureAgentConnectedOrNullAsync(cancellationToken).ConfigureAwait(false);
                 var autoRouting = SelectAutoScreenshotLocatorBackend(
                     wpfBackendAvailable: autoClient is not null,
                     wpfAttempted: GetAutoAgentAttemptSequence() != attemptSequence,
@@ -1341,7 +1344,6 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             catch (Exception ex)
             {
                 if (requestedBackend == InspectionBackend.Auto &&
-                    autoInject &&
                     !hasElementId &&
                     request.Locator is not null &&
                     elementBackend == InspectionBackend.Wpf &&
@@ -2359,12 +2361,17 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     return response;
                 }
 
+                var clickedWindowHandle = window.Properties.NativeWindowHandle.Value;
+                var popupsBefore = GetOpenPopups(clickedWindowHandle).Select(popup => popup.Handle).ToHashSet();
                 var wpfClick = await TryInvokeWpfAsync(elementId, handle, cancellationToken).ConfigureAwait(false);
                 if (wpfClick is not null)
                 {
                     effects.MarkSemantic();
                     trace?.SetSummary($"method={wpfClick.MethodUsed}");
-                    return new ClickElementResponse(true, wpfClick.MethodUsed ?? "wpf_invoke", effects.ToContract());
+                    return new ClickElementResponse(true, wpfClick.MethodUsed ?? "wpf_invoke", effects.ToContract())
+                    {
+                        Warning = await CheckSemanticMenuClickAsync(clickedWindowHandle, handle, wpfClick.MethodUsed ?? "wpf_invoke", popupsBefore, cancellationToken).ConfigureAwait(false)
+                    };
                 }
 
                 try
@@ -2435,6 +2442,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     return response;
                 }
 
+                var clickedWindowHandle = window.Properties.NativeWindowHandle.Value;
+                var popupsBefore = GetOpenPopups(clickedWindowHandle).Select(popup => popup.Handle).ToHashSet();
                 var wpfClick = await TryInvokeWpfAsync(
                     wpfTarget.ElementId,
                     wpfTarget.Handle,
@@ -2443,7 +2452,10 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 {
                     effects.MarkSemantic();
                     trace?.SetSummary($"method={wpfClick.MethodUsed}");
-                    return new ClickElementResponse(true, wpfClick.MethodUsed ?? "wpf_invoke", effects.ToContract());
+                    return new ClickElementResponse(true, wpfClick.MethodUsed ?? "wpf_invoke", effects.ToContract())
+                    {
+                        Warning = await CheckSemanticMenuClickAsync(clickedWindowHandle, wpfTarget.Handle, wpfClick.MethodUsed ?? "wpf_invoke", popupsBefore, cancellationToken).ConfigureAwait(false)
+                    };
                 }
 
                 try
@@ -8860,10 +8872,10 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     if (client is null)
                     {
                         canTryWpf = false;
-                        warnings = [autoInject ? GetAutoAgentFallbackWarning() : "backend=auto: WPF agent not connected; used UIA. inject_agent connects it."];
+                        warnings = [GetAutoAgentFallbackWarning()];
                         var failure = GetWpfBackendFailure();
                         fallback = CreateWpfToUiaFallback(
-                            attempted: autoInject && GetAutoAgentAttemptSequence() != attemptSequence,
+                            attempted: GetAutoAgentAttemptSequence() != attemptSequence,
                             failure: failure);
                     }
                     else
@@ -8880,9 +8892,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                         {
                             canTryWpf = false;
                             var failure = ClassifyAutoWpfFallbackFailure(ex);
-                            warnings = IsAutoWpfScopeMiss(ex)
-                                ? ["backend=auto: WPF root locator could not be resolved; used UIA."]
-                                : [$"backend=auto: WPF backend unavailable ({failure.Code} at {failure.Stage}); used UIA."];
+                            warnings = [DescribeAutoRootFallback(ex, failure)];
                             fallback = CreateWpfToUiaFallback(
                                 attempted: true,
                                 failure: failure);
@@ -9090,6 +9100,16 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                         : $"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxWpfNodes}) or narrowing root/query.");
                     responseWpf = responseWpf with { Warnings = nextWarnings };
                 }
+
+                // The WPF agent searches the window. Menus, drop-down lists, and tooltips are in windows of their own.
+                if (root is null && GetOpenPopups(new IntPtr(resolvedWindowHandle)).Count > 0)
+                {
+                    responseWpf = responseWpf with
+                    {
+                        Warnings = [.. responseWpf.Warnings ?? [], "backend=wpf does not search the open menus, drop-down lists, and tooltips of the window. backend=auto also searches them and returns their matches in popupMatches."]
+                    };
+                }
+
                 trace?.SetSummary($"{responseWpf.BackendUsed} matches={responseWpf.ReturnedMatches} truncated={responseWpf.Truncated}");
                 return responseWpf;
             }
@@ -9119,10 +9139,10 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     if (client is null)
                     {
                         canTryWpf = false;
-                        warnings = [autoInject ? GetAutoAgentFallbackWarning() : "backend=auto: WPF agent not connected; used UIA. inject_agent connects it."];
+                        warnings = [GetAutoAgentFallbackWarning()];
                         var failure = GetWpfBackendFailure();
                         fallback = CreateWpfToUiaFallback(
-                            attempted: autoInject && GetAutoAgentAttemptSequence() != attemptSequence,
+                            attempted: GetAutoAgentAttemptSequence() != attemptSequence,
                             failure: failure);
                     }
                     else
@@ -9139,9 +9159,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                         {
                             canTryWpf = false;
                             var failure = ClassifyAutoWpfFallbackFailure(ex);
-                            warnings = IsAutoWpfScopeMiss(ex)
-                                ? ["backend=auto: WPF root locator could not be resolved; used UIA."]
-                                : [$"backend=auto: WPF backend unavailable ({failure.Code} at {failure.Stage}); used UIA."];
+                            warnings = [DescribeAutoRootFallback(ex, failure)];
                             fallback = CreateWpfToUiaFallback(
                                 attempted: true,
                                 failure: failure);
@@ -11468,52 +11486,28 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         IReadOnlyList<AutomationElement> matches,
         int maxCandidates)
     {
-        const int maxLength = 800;
         if (matches.Count == 0 || maxCandidates <= 0)
         {
             return "";
         }
 
-        var details = new StringBuilder();
-        details.AppendLine();
-        details.AppendLine("Candidates:");
-        var shown = 0;
-        foreach (var element in matches.Take(maxCandidates))
-        {
-            var line = new StringBuilder($"  [{shown}] ");
-            line.Append(GetXPathLabel(element));
-            AppendCandidateIdentity(line, "name", GetName(element));
-            AppendCandidateIdentity(line, "automationId", GetAutomationId(element));
-            if (TryGetBooleanString(() => element.Properties.IsOffscreen.Value) == "true")
+        var choices = matches
+            .Take(Math.Min(maxCandidates, AmbiguityChoicesText.MaxChoices))
+            .Select(element =>
             {
-                line.Append(", offscreen");
-            }
+                var line = new StringBuilder(GetXPathLabel(element));
+                AppendCandidateIdentity(line, "name", GetName(element));
+                AppendCandidateIdentity(line, "automationId", GetAutomationId(element));
+                line.Append(TryGetBooleanString(() => element.Properties.IsOffscreen.Value) == "true" ? ", offscreen" : ", visible");
+                if (TryGetBooleanString(() => element.Properties.IsEnabled.Value) == "false")
+                {
+                    line.Append(", disabled");
+                }
 
-            if (TryGetBooleanString(() => element.Properties.IsEnabled.Value) == "false")
-            {
-                line.Append(", disabled");
-            }
-
-            if (TryComputeXPathInTopWindow(element) is { } xpath)
-            {
-                line.Append(", ").Append(xpath);
-            }
-
-            if (shown > 0 && details.Length + line.Length > maxLength)
-            {
-                break;
-            }
-
-            details.Append(line).AppendLine();
-            shown++;
-        }
-
-        if (matches.Count > shown)
-        {
-            details.AppendLine($"  ... and {matches.Count - shown} more");
-        }
-
-        return details.ToString().TrimEnd();
+                return (line.ToString(), TryComputeXPathInTopWindow(element));
+            })
+            .ToArray();
+        return Environment.NewLine + "Candidates: " + AmbiguityChoicesText.Format(choices, matches.Count);
     }
 
     /// <summary>The XPath from the top-level window of the element, or null if the element is gone.</summary>
@@ -12068,9 +12062,28 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
     private static string GetFlaUiXPathLabel(AutomationElement element) =>
         GetControlTypeName(element) ?? GetClassName(element) ?? "Unknown";
 
+    /// <summary>XPaths use the raw view, as all callers do.</summary>
     private static string ComputeXPathSegment(AutomationElement parent, AutomationElement child, ITreeWalker walker)
     {
         var label = GetXPathLabel(child);
+        if (TryGetCachedChildLabels(parent) is { } cachedChildren)
+        {
+            var sameLabel = cachedChildren
+                .Where(sibling => string.Equals(sibling.Label, label, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            var childRuntimeId = TryGetRuntimeId(child);
+            var cachedIndex = childRuntimeId is null
+                ? -1
+                : Array.FindIndex(sameLabel, sibling => sibling.RuntimeId?.SequenceEqual(childRuntimeId) is true);
+            if (cachedIndex >= 0)
+            {
+                return sameLabel.Length == 1 ? label : $"{label}[{cachedIndex + 1}]";
+            }
+
+            // The list does not have the child, for example because the application just added it, or the child
+            // has no runtime ID. Walk the children as before.
+        }
+
         var siblings = GetChildren(parent, walker)
             .Where(c => string.Equals(GetXPathLabel(c), label, StringComparison.OrdinalIgnoreCase))
             .ToArray();
@@ -12087,6 +12100,37 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         }
 
         return $"{label}[{oneBasedIndex}]";
+    }
+
+    /// <summary>
+    /// The label and runtime ID of each child in the raw view, from one call. A walk asks for each child and its
+    /// properties alone, which takes seconds for a parent with hundreds of children. Null if UI Automation cannot
+    /// cache them.
+    /// </summary>
+    private static IReadOnlyList<(string Label, int[]? RuntimeId)>? TryGetCachedChildLabels(AutomationElement parent)
+    {
+        try
+        {
+            var automation = parent.Automation;
+            var request = new CacheRequest
+            {
+                TreeScope = FlaUI.Core.Definitions.TreeScope.Element | FlaUI.Core.Definitions.TreeScope.Children,
+                TreeFilter = FlaUI.Core.Conditions.TrueCondition.Default,
+                AutomationElementMode = FlaUI.Core.Definitions.AutomationElementMode.None
+            };
+            request.Add(automation.PropertyLibrary.Element.ControlType);
+            request.Add(automation.PropertyLibrary.Element.ClassName);
+            request.Add(automation.PropertyLibrary.Element.RuntimeId);
+            using (request.Activate())
+            {
+                var cachedParent = parent.FindFirst(FlaUI.Core.Definitions.TreeScope.Element, FlaUI.Core.Conditions.TrueCondition.Default);
+                return cachedParent?.CachedChildren.Select(child => (GetXPathLabel(child), TryGetRuntimeId(child))).ToArray();
+            }
+        }
+        catch (Exception ex) when (ex is COMException or FlaUI.Core.Exceptions.FlaUIException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private static bool AreSameElement(AutomationElement first, AutomationElement second)

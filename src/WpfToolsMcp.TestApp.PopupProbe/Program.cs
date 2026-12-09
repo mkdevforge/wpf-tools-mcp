@@ -71,6 +71,16 @@ public static class Program
         contextButton.ContextMenu.Closed += (_, _) => contextStatus.Text = contextItemClicked ? "clicked" : "closed";
         contextButton.Click += (_, _) => contextButton.ContextMenu.IsOpen = true;
 
+        // Opens its menu on the mouse press, as some toolbar buttons do. A semantic click raises only Click.
+        var dropDownStatus = Create<TextBlock>("DropDownStatus");
+        dropDownStatus.Text = "closed";
+        var dropDown = Create<DropDownButton>("DropDown");
+        dropDown.Content = "Drop-down";
+        dropDown.ContextMenu = new ContextMenu { PlacementTarget = dropDown, Items = { new MenuItem { Header = "Drop-down item" } } };
+        dropDown.ContextMenu.Opened += (_, _) => dropDownStatus.Text = "open";
+        dropDown.ContextMenu.Closed += (_, _) => dropDownStatus.Text = "closed";
+        var buttonRow = new StackPanel { Orientation = Orientation.Horizontal, Children = { contextButton, dropDown, dropDownStatus } };
+
         // The center of the corner shape belongs to the square. The cover hides the whole button.
         var shapeStatus = Create<TextBlock>("ShapeStatus");
         var corner = Create<Polygon>("Corner");
@@ -116,7 +126,12 @@ public static class Program
         // The row is in the upper part of the window, so that the taskbar cannot cover it.
         var overlayArea = new Grid { Width = 120, Height = 30, Children = { underOverlay, overlay } };
         Canvas.SetLeft(overlayArea, 260);
-        var canvas = new Canvas { Height = 64, Children = { corner, square, covered, cover } };
+        // The figure is far from the corner of the canvas, where its layout box starts.
+        var figure = Create<Path>("Figure");
+        figure.Margin = default;
+        figure.Fill = Brushes.Green;
+        figure.Data = Geometry.Parse("M 300,34 L 340,34 L 340,60 Z");
+        var canvas = new Canvas { Height = 64, Children = { corner, square, covered, cover, figure } };
         foreach (var pair in pairs)
         {
             canvas.Children.Add(pair);
@@ -151,7 +166,7 @@ public static class Program
         var clip = new Canvas { Width = 100, Height = 20, ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Children = { clipped } };
 
         var panel = new StackPanel { Background = Brushes.White };
-        foreach (var element in new UIElement[] { menu, menuStatus, hover, hoverStatus, combo, comboStatus, area, areaStatus, contextButton, contextStatus, canvas, shapeStatus, overlayStatus, twins, hidden, orders, clip })
+        foreach (var element in new UIElement[] { menu, menuStatus, hover, hoverStatus, combo, comboStatus, area, areaStatus, buttonRow, contextStatus, canvas, shapeStatus, overlayStatus, twins, hidden, orders, clip })
         {
             panel.Children.Add(element);
         }
@@ -169,6 +184,19 @@ public static class Program
 }
 
 public sealed class DerivedButton : Button;
+
+public sealed class DropDownButton : Button
+{
+    protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnPreviewMouseLeftButtonDown(e);
+        if (ContextMenu is { } menu)
+        {
+            menu.IsOpen = true;
+            e.Handled = true;
+        }
+    }
+}
 
 public sealed class Order(string title)
 {

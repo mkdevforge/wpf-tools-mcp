@@ -816,7 +816,12 @@ public sealed record ClickElementRequest(
 public sealed record ClickElementResponse(
     bool Clicked,
     string MethodUsed,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null)
+{
+    /// <summary>Set when the click had no effect that the tool could see, although it should have one.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Warning { get; init; }
+}
 
 public sealed record MouseClickRequest(
     int X,
@@ -860,7 +865,19 @@ public sealed record PointerResponse(int XScreen, int YScreen, InteractionEffect
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PopupInfo>? Popups { get; init; }
+
+    /// <summary>The element that the locator or elementId selected. Null for a point.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PointerTarget? Target { get; init; }
 }
+
+/// <summary>The element that a mouse tool moved to. The elementId selects it again.</summary>
+public sealed record PointerTarget(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Type = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AutomationId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? XPath = null,
+    [property: JsonPropertyName("elementId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ElementId = null);
 
 public sealed record InvokeRequest(
     ElementLocator? Locator = null,
@@ -1436,6 +1453,16 @@ public sealed record GetWpfHitPointResponse(int X, int Y, long WindowHandle)
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CoveredBy { get; init; }
 }
+
+/// <summary>A point on the screen, in pixels, in a WPF window or one of its popups.</summary>
+public sealed record GetWpfUiaPeersAtPointRequest(long WindowHandle, int X, int Y);
+
+/// <summary>
+/// The automation peers of the element that WPF hit testing finds at the point and of its ancestors, the innermost
+/// first. Hit testing skips elements that are not visible or do not take the mouse, as the mouse does. UI Automation
+/// finds an element at a point by its bounds, so it can name an empty overlay instead.
+/// </summary>
+public sealed record GetWpfUiaPeersAtPointResponse(IReadOnlyList<UiaMappingSource> Peers);
 
 public sealed record SetWpfValueRequest(
     long? WindowHandle = null,

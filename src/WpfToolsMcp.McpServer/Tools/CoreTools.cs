@@ -306,7 +306,7 @@ public static class CoreInspectionTools
             return outline ? TreeOutline.ToOutline(tree) : tree;
         });
 
-    [McpServerTool(Name = "find_elements", UseStructuredContent = true), Description("Find deterministic, bounded matches without dumping the full tree. The order is the order of the tree, which locator.index counts. Without root, when the WPF agent searched the window, popupMatches has the matches in its open menus, drop-down lists, and tooltips.")]
+    [McpServerTool(Name = "find_elements", UseStructuredContent = true), Description("Find deterministic, bounded matches without dumping the full tree. The order is the order of the tree, which locator.index counts. Without root, when the WPF agent searched the window, popupMatches has the matches in its open menus, drop-down lists, and tooltips. UI Automation finds them, so their XPaths start with uia:.")]
     public static Task<FindElementsResponse> FindElements(
         SessionManager sessions,
         [Description("Session ID")] string sessionId,
@@ -690,6 +690,7 @@ public static class CoreInteractionTools
         [Description("Element locator")] CoreElementLocator? locator = null,
         [Description("Element ID")] string? elementId = null,
         [Description("Click type: single, double, or right")] string? clickType = null,
+        [Description("Click mode: auto, or mouseAlways to click with the mouse. Some menu buttons open only on a mouse press")] string? clickMode = null,
         [Description("Interaction policy override")] InteractionPolicy? interactionPolicy = null,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
@@ -703,6 +704,7 @@ public static class CoreInteractionTools
                         ElementId: elementId,
                         WindowHandle: hasElementId ? null : effectiveWindowHandle,
                         ClickType: ParseClickType(clickType),
+                        ClickMode: InteractionTools.ParseClickMode(clickMode),
                         InteractionPolicy: sessions.ResolveInteractionPolicy(sessionId, interactionPolicy)),
                     cancellationToken),
                 cancellationToken);

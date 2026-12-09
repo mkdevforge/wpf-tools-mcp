@@ -174,6 +174,43 @@ public sealed partial class AutomationController
         return message.Contains("set_value_unsupported_wpf_target:", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// A semantic click raises the Click event, but some menu buttons open their menu on the mouse press. Then
+    /// nothing happens, and the result would say that the click worked. Only an element whose type names a menu or
+    /// drop-down list is checked, so other clicks get no warning and no delay.
+    /// </summary>
+    /// <param name="popupsBefore">The handles of the popups that were open before the click.</param>
+    private async Task<string?> CheckSemanticMenuClickAsync(
+        IntPtr windowHandle,
+        ElementHandle handle,
+        string methodUsed,
+        IReadOnlySet<long> popupsBefore,
+        CancellationToken cancellationToken)
+    {
+        // The name of the type without its namespace, which can name a menu for another reason.
+        static bool NamesMenuOpener(string? fullType) =>
+            fullType is not null && fullType[(fullType.LastIndexOf('.') + 1)..] is var type &&
+            !type.EndsWith("MenuItem", StringComparison.OrdinalIgnoreCase) &&
+            (type.Contains("Menu", StringComparison.OrdinalIgnoreCase) ||
+             type.Contains("DropDown", StringComparison.OrdinalIgnoreCase) ||
+             type.Contains("SplitButton", StringComparison.OrdinalIgnoreCase));
+
+        if (!NamesMenuOpener(handle.Type) && !NamesMenuOpener(handle.ClassName))
+        {
+            return null;
+        }
+
+        // A popup that opened is a new handle. A tooltip can close at the same time.
+        await Task.Delay(Math.Max(UiDelayMs, 200), cancellationToken).ConfigureAwait(false);
+        if (GetOpenPopups(windowHandle).Any(popup => !popupsBefore.Contains(popup.Handle)))
+        {
+            return null;
+        }
+
+        return $"click_element used {methodUsed} on the {handle.Type}, but no menu or drop-down list opened. "
+            + "Some menu buttons open only on a mouse press. To click with the mouse, use clickMode mouseAlways.";
+    }
+
     private async Task<InvokeResponse?> TryInvokeWpfAsync(
         string publicElementId,
         ElementHandle handle,

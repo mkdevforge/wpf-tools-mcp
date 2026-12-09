@@ -122,6 +122,35 @@ internal static partial class WpfVisualTreeInspector
                 "wpf_hit_point_unmatched: no point in the bounds of the UI Automation element reaches its WPF element.");
     }
 
+    /// <summary>The peers of the element that takes the mouse at the point and of its ancestors.</summary>
+    public static GetWpfUiaPeersAtPointResponse GetUiaPeersAtPoint(GetWpfUiaPeersAtPointRequest request, CancellationToken cancellationToken)
+    {
+        var source = ResolveHwndSource(request.WindowHandle);
+        var peers = new List<UiaMappingSource>();
+        if (source.RootVisual is not UIElement root)
+        {
+            return new GetWpfUiaPeersAtPointResponse(peers);
+        }
+
+        var local = root.PointFromScreen(new WpfPoint(request.X, request.Y));
+        if (local.X < 0 || local.Y < 0 || local.X >= root.RenderSize.Width || local.Y >= root.RenderSize.Height)
+        {
+            return new GetWpfUiaPeersAtPointResponse(peers);
+        }
+
+        for (var current = HitTestVisible(root, local); current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (TryProjectAutomationPeer(current, out var peer) == AutomationPeerProjectionResult.Available &&
+                peer.Bounds is { } bounds)
+            {
+                peers.Add(new UiaMappingSource(peer.ControlType, peer.AutomationId, peer.Name, peer.ClassName, bounds));
+            }
+        }
+
+        return new GetWpfUiaPeersAtPointResponse(peers);
+    }
+
     /// <summary>The bounds of a peer are the bounds that UI Automation reports, in the same screen pixels.</summary>
     private static bool IsPeerOf(AutomationPeerProjection peer, UiaMappingSource uia)
     {

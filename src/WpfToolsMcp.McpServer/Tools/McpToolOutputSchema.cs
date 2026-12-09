@@ -125,6 +125,12 @@ internal static class McpToolOutputSchema
                         ["context"] = CreateContextSchema(),
                         ["cause"] = CreateCauseSchema()
                     }
+                },
+                [ToolDurationFilter.PropertyName] = new JsonObject
+                {
+                    ["type"] = "integer",
+                    ["minimum"] = 0,
+                    ["description"] = "The time in which the server ran the call, in milliseconds"
                 }
             }
         };

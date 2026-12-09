@@ -261,18 +261,110 @@ public sealed class PopupAndPointerTests
     }
 
     [Test]
+    public async Task A_semantic_click_that_opens_no_menu_warns_and_the_mouse_opens_it()
+    {
+        var semantic = await Call<ClickElementResponse>("click_element", new() { ["locator"] = Id("DropDown") });
+        Assert.That(semantic.Warning, Does.Contain("no menu or drop-down list opened"));
+        Assert.That(await ReadText("DropDownStatus"), Is.EqualTo("closed"));
+
+        var mouse = await Call<ClickElementResponse>("click_element", new() { ["locator"] = Id("DropDown"), ["clickMode"] = "mouseAlways" });
+        await WaitForText("DropDownStatus", "open");
+        Assert.That(mouse.Warning, Is.Null);
+        _ = await Call<JsonObject>("send_keys", new() { ["sequence"] = new[] { new { key = "Escape" } } });
+        await WaitForText("DropDownStatus", "closed");
+    }
+
+    [Test]
+    public async Task The_bounds_of_a_shape_are_the_bounds_of_its_figure()
+    {
+        var figure = (await Call<FindElementsResponse>("find_elements", new() { ["query"] = new { automationId = "Figure" }, ["returnFields"] = "Standard" })).Matches.Single().Bounds!;
+        var corner = (await Call<FindElementsResponse>("find_elements", new() { ["query"] = new { automationId = "Corner" }, ["returnFields"] = "Standard" })).Matches.Single().Bounds!;
+
+        // The corner is 60 units wide and starts at the corner of the canvas, so it gives the scale and the origin.
+        var scale = corner.Width / 60.0;
+        Assert.Multiple(() =>
+        {
+            Assert.That((figure.X - corner.X) / scale, Is.EqualTo(300).Within(2));
+            Assert.That((figure.Y - corner.Y) / scale, Is.EqualTo(34).Within(2));
+            Assert.That(figure.Width / scale, Is.EqualTo(40).Within(2));
+        });
+    }
+
+    [Test]
+    public async Task A_root_with_a_hidden_copy_uses_the_visible_one()
+    {
+        var found = await Call<FindElementsResponse>("find_elements", new() { ["root"] = Id("Twin"), ["query"] = new { type = "TextBlock" } });
+        Assert.Multiple(() =>
+        {
+            Assert.That(found.BackendUsed, Is.EqualTo(InspectionBackend.Wpf));
+            Assert.That(found.Warnings ?? [], Has.None.Contains("used UIA"));
+        });
+    }
+
+    [Test]
+    public async Task Correlation_at_a_point_names_the_element_under_an_empty_overlay()
+    {
+        await using var diagnostics = await McpTestContext.StartAsync(McpServerPaths.FindMcpServerExecutable(), toolProfile: "diagnostics");
+        var pid = (await _mcp.CallToolAsync<JsonObject>("list_sessions", new Dictionary<string, object?>()))["sessions"]!.AsArray()[0]!["pid"]!.GetValue<int>();
+        var session = (await diagnostics.CallToolAsync<AttachToAppResponse>("attach_to_app", new Dictionary<string, object?> { ["pid"] = pid })).SessionId;
+        _ = await diagnostics.CallToolAsync<InjectAgentResponse>("inject_agent", new Dictionary<string, object?> { ["sessionId"] = session });
+        var button = await diagnostics.CallToolAsync<GetElementPropertiesResponse>(
+            "get_element_properties",
+            new Dictionary<string, object?> { ["sessionId"] = session, ["locator"] = new { automationId = "UnderOverlay" } });
+        var plain = await diagnostics.CallToolAsync<TakeScreenshotResponse>("take_screenshot", new Dictionary<string, object?> { ["sessionId"] = session });
+        var bounds = button.Element.Bounds!;
+        var correlated = await diagnostics.CallToolAsync<TakeScreenshotResponse>("take_screenshot", new Dictionary<string, object?>
+        {
+            ["sessionId"] = session,
+            ["correlation"] = new Dictionary<string, object?>
+            {
+                ["x"] = bounds.X + bounds.Width / 2 - plain.CapturedBounds.X,
+                ["y"] = bounds.Y + bounds.Height / 2 - plain.CapturedBounds.Y,
+                ["width"] = 1,
+                ["height"] = 1,
+                ["backend"] = "uia"
+            }
+        });
+
+        // UI Automation alone names the overlay, because it finds elements by their bounds. WPF hit testing finds the
+        // button, or the text in it.
+        var direct = correlated.Correlation!.Backends.Single().Candidates.Single(candidate => candidate.MatchKind == ScreenshotCorrelationMatchKind.DirectHit);
+        Assert.That(direct.Element.XPath, Does.StartWith(button.Element.XPath!));
+
+        // The WPF agent searches only the window, and the result says so while a menu is open.
+        _ = await Call<ClickElementResponse>("click_element", new() { ["locator"] = Id("ContextButton") });
+        await WaitForText("ContextStatus", "open");
+        var wpfOnly = await diagnostics.CallToolAsync<FindElementsResponse>(
+            "find_elements",
+            new Dictionary<string, object?> { ["sessionId"] = session, ["backend"] = "Wpf", ["query"] = new { automationIdEquals = "ContextItem" } });
+        Assert.That(wpfOnly.Warnings, Has.Some.Contains("does not search the open menus"));
+        _ = await Call<JsonObject>("send_keys", new() { ["sequence"] = new[] { new { key = "Escape" } } });
+        await WaitForText("ContextStatus", "closed");
+    }
+
+    [Test]
     public async Task The_index_counts_the_matches_in_the_order_of_find_elements()
     {
         var found = await Call<FindElementsResponse>("find_elements", new() { ["query"] = new { automationId = "Pair" }, ["returnFields"] = "Standard" });
         var second = await Call<ResolveElementResponse>("resolve_element", new() { ["locator"] = new { automationId = "Pair", index = 1 } });
         var ambiguous = await CallError("hover", new() { ["locator"] = Id("Pair") });
+        var hover = await Call<PointerResponse>("hover", new() { ["locator"] = new { automationId = "Pair", index = 1 } });
+        static string End(string xpath) => xpath[xpath.LastIndexOf('/')..];
         Assert.Multiple(() =>
         {
             Assert.That(found.Matches, Has.Count.EqualTo(2));
             Assert.That(found.Matches[1].Bounds!.Y, Is.LessThan(found.Matches[0].Bounds!.Y), "The first in the tree is lower on the screen.");
             Assert.That(second.Element.XPath, Is.EqualTo(found.Matches[1].XPath));
-            Assert.That(ambiguous, Does.Contain($"[0] TextBlock (\"Pair\") {found.Matches[0].XPath}"));
-            Assert.That(ambiguous, Does.Contain($"[1] TextBlock (\"Pair\") {found.Matches[1].XPath}"));
+
+            // The common start of the XPaths is in the text once.
+            var xpath = found.Matches[0].XPath!;
+            Assert.That(ambiguous, Does.Contain($"(XPaths start with {xpath[..xpath.LastIndexOf('/')]})"));
+            Assert.That(ambiguous, Does.Contain($"[0] TextBlock (\"Pair\") visible ...{End(found.Matches[0].XPath!)}"));
+            Assert.That(ambiguous, Does.Contain($"[1] TextBlock (\"Pair\") visible ...{End(found.Matches[1].XPath!)}"));
+
+            // hover says which element it moved to.
+            Assert.That(hover.Target!.XPath, Is.EqualTo(found.Matches[1].XPath));
+            Assert.That(hover.Target.ElementId, Is.Not.Null);
         });
     }
 

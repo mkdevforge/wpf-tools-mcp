@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using WpfToolsMcp.AgentProtocol;
@@ -36,6 +37,20 @@ public sealed partial class AutomationController
         var maxNodes = options.MaxNodes;
         var maxAncestors = options.MaxAncestors;
 
+        // Only the UIA half needs the peers, so the agent is asked only before it runs.
+        IReadOnlyList<UiaMappingSource>? wpfPeers = null;
+        var peersRead = false;
+        async Task<IReadOnlyList<UiaMappingSource>?> GetWpfPeersAsync()
+        {
+            if (!peersRead)
+            {
+                wpfPeers = await TryGetWpfPeersAtPointAsync(window, windowHandle, screenPoint, cancellationToken).ConfigureAwait(false);
+                peersRead = true;
+            }
+
+            return wpfPeers;
+        }
+
         var backends = new List<ScreenshotCorrelationBackendResult>(2);
         switch (options.Backend)
         {
@@ -67,6 +82,7 @@ public sealed partial class AutomationController
                             windowHandle,
                             screenRegion,
                             screenPoint,
+                            await GetWpfPeersAsync().ConfigureAwait(false),
                             maxCandidates,
                             maxNodes,
                             options.IncludeAncestors,
@@ -82,6 +98,7 @@ public sealed partial class AutomationController
                         windowHandle,
                         screenRegion,
                         screenPoint,
+                        await GetWpfPeersAsync().ConfigureAwait(false),
                         maxCandidates,
                         maxNodes,
                         options.IncludeAncestors,
@@ -98,6 +115,7 @@ public sealed partial class AutomationController
                     windowHandle,
                     screenRegion,
                     screenPoint,
+                    await GetWpfPeersAsync().ConfigureAwait(false),
                     maxCandidates,
                     maxNodes,
                     options.IncludeAncestors,
@@ -127,6 +145,7 @@ public sealed partial class AutomationController
                     windowHandle,
                     screenRegion,
                     screenPoint,
+                    await GetWpfPeersAsync().ConfigureAwait(false),
                     maxCandidates,
                     maxNodes,
                     options.IncludeAncestors,
@@ -175,6 +194,7 @@ public sealed partial class AutomationController
         long windowHandle,
         Rect screenRegion,
         ScreenshotCorrelationPoint? screenPoint,
+        IReadOnlyList<UiaMappingSource>? wpfPeers,
         int maxCandidates,
         int maxNodes,
         bool includeAncestors,
@@ -204,71 +224,120 @@ public sealed partial class AutomationController
             }
         }
 
-        var nextNodeId = 0;
-        var root = new UiaCorrelationNode(
-            Id: nextNodeId++,
-            Element: window,
-            XPath: "/Window",
-            Bounds: TryGetCorrelationBounds(window),
-            Depth: 0,
-            Order: 0,
-            Parent: null,
-            Direct: directElement is not null && AreSameElement(window, directElement));
-        var stack = new Stack<UiaCorrelationNode>();
-        stack.Push(root);
-
         var matches = new List<UiaCorrelationNode>();
         var scannedNodes = 0;
-        var traversalOrder = 0;
 
-        while (stack.Count > 0 && scannedNodes < maxNodes)
+        // One call for each parent gets its children with the properties that the scan reads. A walk asks for each
+        // child and each property alone, which takes seconds in a window with thousands of elements. While the
+        // request is active, FlaUI reads the properties from the cache. The scan still stops at maxNodes.
+        bool scanComplete;
+        var cacheRequest = CreateCorrelationCacheRequest(automation);
+        var cachedWindow = TryGetCachedElement(cacheRequest, window);
+        if (cachedWindow is not null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var current = stack.Pop();
-            scannedNodes++;
-
-            if (current.Bounds is { } bounds &&
-                MatchesCorrelationRegion(bounds, screenRegion, screenPoint))
+            using (cacheRequest.Activate())
             {
-                matches.Add(current);
+                scanComplete = Scan(
+                    cachedWindow,
+                    element => element.FindAll(FlaUI.Core.Definitions.TreeScope.Children, FlaUI.Core.Conditions.TrueCondition.Default));
+            }
+        }
+        else
+        {
+            scanComplete = Scan(window, element => GetChildren(element, walker));
+        }
+
+        bool Scan(AutomationElement rootElement, Func<AutomationElement, IReadOnlyList<AutomationElement>> getChildren)
+        {
+            var nextNodeId = 0;
+            var stack = new Stack<UiaCorrelationNode>();
+            stack.Push(new UiaCorrelationNode(
+                Id: nextNodeId++,
+                Element: rootElement,
+                XPath: "/Window",
+                Bounds: TryGetCorrelationBounds(rootElement),
+                Depth: 0,
+                Order: 0,
+                Parent: null));
+            var traversalOrder = 0;
+
+            while (stack.Count > 0 && scannedNodes < maxNodes)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var current = stack.Pop();
+                scannedNodes++;
+
+                if (current.Bounds is { } bounds &&
+                    MatchesCorrelationRegion(bounds, screenRegion, screenPoint))
+                {
+                    matches.Add(current);
+                }
+
+                IReadOnlyList<AutomationElement> children;
+                try
+                {
+                    children = getChildren(current.Element);
+                }
+                catch (Exception ex) when (ex is COMException or FlaUI.Core.Exceptions.FlaUIException or InvalidOperationException)
+                {
+                    continue;
+                }
+
+                if (children.Count == 0)
+                {
+                    continue;
+                }
+
+                var labels = children.Select(GetXPathLabel).ToArray();
+                var countsByLabel = labels
+                    .GroupBy(label => label, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
+                var runningIndexByLabel = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+                for (var i = children.Count - 1; i >= 0; i--)
+                {
+                    var child = children[i];
+                    var label = labels[i];
+                    runningIndexByLabel.TryGetValue(label, out var reverseIndex);
+                    reverseIndex++;
+                    runningIndexByLabel[label] = reverseIndex;
+                    var segment = countsByLabel[label] > 1
+                        ? $"{label}[{countsByLabel[label] - reverseIndex + 1}]"
+                        : label;
+
+                    stack.Push(new UiaCorrelationNode(
+                        Id: nextNodeId++,
+                        Element: child,
+                        XPath: $"{current.XPath}/{segment}",
+                        Bounds: TryGetCorrelationBounds(child),
+                        Depth: current.Depth + 1,
+                        Order: traversalOrder++,
+                        Parent: current));
+                }
             }
 
-            var children = GetChildren(current.Element, walker).ToArray();
-            if (children.Length == 0)
+            return stack.Count == 0;
+        }
+
+        // WPF hit testing knows which element takes the mouse at the point. UI Automation finds the element by the
+        // bounds, so it can name an empty overlay. Only the matches contain the point, so only they are compared.
+        // The first peer with exactly one matching node decides. Two matching nodes are not a reliable answer.
+        var directIds = new HashSet<int>();
+        var wpfDirect = wpfPeers?
+            .Select(peer => matches.Where(match => IsUiaNodeOfPeer(match, peer)).Take(2).ToArray())
+            .FirstOrDefault(found => found.Length > 0) is [var single] ? single : null;
+        if (wpfDirect is not null)
+        {
+            directIds.Add(wpfDirect.Id);
+        }
+        else if (directElement is not null)
+        {
+            foreach (var match in matches.Where(match => AreSameElement(match.Element, directElement)))
             {
-                continue;
-            }
-
-            var labels = children.Select(GetXPathLabel).ToArray();
-            var countsByLabel = labels
-                .GroupBy(label => label, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
-            var runningIndexByLabel = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-            for (var i = children.Length - 1; i >= 0; i--)
-            {
-                var child = children[i];
-                var label = labels[i];
-                runningIndexByLabel.TryGetValue(label, out var reverseIndex);
-                reverseIndex++;
-                runningIndexByLabel[label] = reverseIndex;
-                var segment = countsByLabel[label] > 1
-                    ? $"{label}[{countsByLabel[label] - reverseIndex + 1}]"
-                    : label;
-
-                stack.Push(new UiaCorrelationNode(
-                    Id: nextNodeId++,
-                    Element: child,
-                    XPath: $"{current.XPath}/{segment}",
-                    Bounds: TryGetCorrelationBounds(child),
-                    Depth: current.Depth + 1,
-                    Order: traversalOrder++,
-                    Parent: current,
-                    Direct: directElement is not null && AreSameElement(child, directElement)));
+                directIds.Add(match.Id);
             }
         }
 
-        var scanComplete = stack.Count == 0;
         var matchedAncestorIds = new HashSet<int>();
         foreach (var match in matches)
         {
@@ -279,8 +348,8 @@ public sealed partial class AutomationController
         }
 
         var candidates = matches
-            .Where(match => match.Direct || !matchedAncestorIds.Contains(match.Id))
-            .OrderByDescending(match => match.Direct)
+            .Where(match => directIds.Contains(match.Id) || !matchedAncestorIds.Contains(match.Id))
+            .OrderByDescending(match => directIds.Contains(match.Id))
             .ThenByDescending(match => screenPoint is not null ? 0L : IntersectionArea(match.Bounds!, screenRegion))
             .ThenBy(match => BoundsArea(match.Bounds!))
             .ThenByDescending(match => match.Depth)
@@ -322,7 +391,7 @@ public sealed partial class AutomationController
                 Index: i + 1,
                 Backend: InspectionBackend.Uia,
                 Element: element,
-                MatchKind: match.Direct
+                MatchKind: directIds.Contains(match.Id)
                     ? ScreenshotCorrelationMatchKind.DirectHit
                     : ScreenshotCorrelationMatchKind.BoundsIntersection,
                 IntersectionPhysicalPixels: intersection,
@@ -686,6 +755,93 @@ public sealed partial class AutomationController
             ? ScreenshotCorrelationGeometry.ContainsPoint(elementBounds, screenPoint.X, screenPoint.Y)
             : ScreenshotCorrelationGeometry.Intersect(elementBounds, query) is not null;
 
+    private static CacheRequest CreateCorrelationCacheRequest(FlaUI.Core.AutomationBase automation)
+    {
+        var request = new CacheRequest
+        {
+            TreeScope = FlaUI.Core.Definitions.TreeScope.Element,
+            AutomationElementMode = FlaUI.Core.Definitions.AutomationElementMode.Full
+        };
+        request.Add(automation.PropertyLibrary.Element.ControlType);
+        request.Add(automation.PropertyLibrary.Element.ClassName);
+        request.Add(automation.PropertyLibrary.Element.BoundingRectangle);
+        return request;
+    }
+
+    /// <summary>The element with the properties of the request in the cache, or null if UI Automation cannot give it.</summary>
+    private static AutomationElement? TryGetCachedElement(CacheRequest request, AutomationElement element)
+    {
+        try
+        {
+            using (request.Activate())
+            {
+                return element.FindFirst(FlaUI.Core.Definitions.TreeScope.Element, FlaUI.Core.Conditions.TrueCondition.Default);
+            }
+        }
+        catch (Exception ex) when (ex is COMException or FlaUI.Core.Exceptions.FlaUIException or InvalidOperationException or TimeoutException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>UI Automation reads its values from the peer, so they are equal: type, ID, name, class, and bounds.</summary>
+    private static bool IsUiaNodeOfPeer(UiaCorrelationNode node, UiaMappingSource peer)
+    {
+        if (node.Bounds is not { } bounds ||
+            !string.Equals(GetControlTypeName(node.Element), peer.ControlType, StringComparison.OrdinalIgnoreCase) ||
+            !SameText(GetAutomationId(node.Element), peer.AutomationId) ||
+            !SameText(GetName(node.Element), peer.Name) ||
+            !SameText(GetClassName(node.Element), peer.ClassName))
+        {
+            return false;
+        }
+
+        // An empty value and a missing one are the same.
+        static bool SameText(string? uia, string? wpf) =>
+            string.Equals(string.IsNullOrEmpty(uia) ? null : uia, string.IsNullOrEmpty(wpf) ? null : wpf, StringComparison.Ordinal);
+
+        const int tolerance = 2;
+        return Math.Abs(bounds.X - peer.Bounds.X) <= tolerance &&
+               Math.Abs(bounds.Y - peer.Bounds.Y) <= tolerance &&
+               Math.Abs(bounds.Width - peer.Bounds.Width) <= tolerance &&
+               Math.Abs(bounds.Height - peer.Bounds.Height) <= tolerance;
+    }
+
+    /// <summary>
+    /// The automation peers at the point, from WPF hit testing, or null if the window is not a WPF window or no
+    /// agent is connected.
+    /// </summary>
+    private async Task<IReadOnlyList<UiaMappingSource>?> TryGetWpfPeersAtPointAsync(
+        Window window,
+        long windowHandle,
+        ScreenshotCorrelationPoint? screenPoint,
+        CancellationToken cancellationToken)
+    {
+        // WPF hit testing in the window does not see a window in front of it, such as a popup or another application.
+        if (screenPoint is null ||
+            GetAncestor(WindowFromPoint(new NativeMousePoint(screenPoint.X, screenPoint.Y)), GetAncestorRoot) != new IntPtr(windowHandle) ||
+            GetAutoBackendRoute(window) == AutoBackendRoute.Uia ||
+            await EnsureAgentConnectedOrNullAsync(cancellationToken).ConfigureAwait(false) is not { } client ||
+            !AgentSupportsCapability(client, AgentProtocolCapabilities.GetUiaPeersAtPoint))
+        {
+            return null;
+        }
+
+        try
+        {
+            var response = await client.CallAsync<GetWpfUiaPeersAtPointResponse>(
+                AgentProtocolCapabilities.GetUiaPeersAtPoint,
+                new GetWpfUiaPeersAtPointRequest(windowHandle, screenPoint.X, screenPoint.Y),
+                cancellationToken).ConfigureAwait(false);
+            return response.Peers;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or IOException)
+        {
+            // For example a window that WPF does not show. UI Automation decides as before.
+            return null;
+        }
+    }
+
     private static Rect? TryGetCorrelationBounds(AutomationElement element)
     {
         try
@@ -733,6 +889,5 @@ public sealed partial class AutomationController
         Rect? Bounds,
         int Depth,
         int Order,
-        UiaCorrelationNode? Parent,
-        bool Direct);
+        UiaCorrelationNode? Parent);
 }

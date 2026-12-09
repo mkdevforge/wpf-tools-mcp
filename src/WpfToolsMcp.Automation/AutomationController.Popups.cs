@@ -133,24 +133,30 @@ public sealed partial class AutomationController
         var automation = EnsureAutomation();
         var controlWalker = automation.TreeWalkerFactory.GetControlViewWalker();
         var rawWalker = automation.TreeWalkerFactory.GetRawViewWalker();
-        if (IsAgentConnected)
+        var wpfSearchedWindow = false;
+        if (IsAgentConnected && GetAutoBackendRoute(window, locator) != AutoBackendRoute.Uia)
         {
             try
             {
-                if (await TryResolveWpfLocatorTargetForAutoAsync(
-                        window,
-                        locator,
-                        timeoutMs: 0,
-                        pollIntervalMs: 100,
-                        stableMs: 0,
-                        visibleOnly: true,
-                        includeOffViewport: true,
-                        interactiveOnly: false,
-                        interactiveMode: InteractiveMode.Heuristic,
-                        cancellationToken).ConfigureAwait(false) is not null)
+                var search = await SearchWpfLocatorTargetForAutoAsync(
+                    window,
+                    locator,
+                    timeoutMs: 0,
+                    pollIntervalMs: 100,
+                    stableMs: 0,
+                    visibleOnly: true,
+                    includeOffViewport: true,
+                    interactiveOnly: false,
+                    interactiveMode: InteractiveMode.Heuristic,
+                    cancellationToken).ConfigureAwait(false);
+                if (search.Target is not null)
                 {
                     return window;
                 }
+
+                // Only a completed search without a match lets the popups go first. After a failed or skipped
+                // search, UI Automation checks the window first.
+                wpfSearchedWindow = search.SearchedWindow;
             }
             catch (ElementResolutionAmbiguityException)
             {
@@ -158,12 +164,15 @@ public sealed partial class AutomationController
             }
         }
 
-        if (HasMatch(window))
+        // Without the WPF search, the window keeps its priority, as UI Automation searches all of it.
+        if (!wpfSearchedWindow && HasMatch(window))
         {
             return window;
         }
 
-        // The last popup is in front.
+        // A search of a popup takes milliseconds, and a UI Automation search of a large window takes seconds. When
+        // the WPF agent did not find the element in the window, it is most likely in a popup. The last popup is in
+        // front.
         foreach (var popup in popups.Reverse())
         {
             try
@@ -180,6 +189,7 @@ public sealed partial class AutomationController
             }
         }
 
+        // The caller searches the window. It also has elements that only UI Automation shows.
         return window;
 
         bool HasMatch(Window candidate)

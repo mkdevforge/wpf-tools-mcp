@@ -184,15 +184,17 @@ internal static partial class McpToolErrorFilter
         if (exceptions.FirstOrDefault(candidate =>
                 candidate is ArgumentException or JsonException or NotSupportedException or McpException) is { } invalidRequest)
         {
+            var hasReason = TryGetExceptionMessage(invalidRequest, messages, out var reason) && !string.IsNullOrWhiteSpace(reason);
             return WithCause(
                 CreateKnownError(
                     "invalid_request",
-                    TryGetExceptionMessage(invalidRequest, messages, out var reason) && !string.IsNullOrWhiteSpace(reason)
+                    hasReason
                         ? Bound($"The tool arguments are invalid: {reason}", MaxDetailLength, "The tool arguments are invalid.")
                         : "The tool arguments are invalid.",
                     retryable: false,
                     ["correct_arguments"],
-                    requestContext),
+                    requestContext,
+                    detailRestatesCode: !hasReason),
                 invalidRequest,
                 messages);
         }
@@ -376,13 +378,13 @@ internal static partial class McpToolErrorFilter
             "stale_process_candidate" =>
                 CreateKnownError("stale_process_candidate", "The selected process candidate is no longer valid.", true, ["list_process_candidates"], context),
             "stale_session" =>
-                CreateKnownError("stale_session", "The session is no longer valid. If the application still runs, call attach_to_app to use it again.", true, ["attach_to_app"], context),
+                CreateKnownError("stale_session", "The session is no longer valid. If the application still runs, call attach_to_app to use it again.", true, ["attach_to_app"], context, detailRestatesCode: false),
             "stale_window" =>
                 CreateKnownError("stale_window", "The window handle is no longer valid.", true, ["list_windows"], context),
             "window_closed" =>
                 CreateKnownError("stale_window", "The window handle is no longer valid.", true, ["list_windows"], context),
             "vm_busy" =>
-                CreateKnownError("vm_busy", (message ?? "").Replace("vm_busy: ", ""), true, ["wait"], context, retryAfterMs: 30_000),
+                CreateKnownError("vm_busy", (message ?? "").Replace("vm_busy: ", ""), true, ["wait"], context, retryAfterMs: 30_000, detailRestatesCode: false),
             "session_replacement_in_progress" =>
                 CreateKnownError("session_replacement_in_progress", "The session is being replaced.", true, ["retry"], context, retryAfterMs: 250),
             "target_process_still_running" =>
@@ -427,19 +429,22 @@ internal static partial class McpToolErrorFilter
         return error is not null;
     }
 
+    /// <param name="detailRestatesCode">False if the detail tells more than the code, for example what to do.</param>
     private static ToolErrorInfo CreateKnownError(
         string code,
         string detail,
         bool retryable,
         IReadOnlyList<string> recoveryActions,
         ToolErrorContext? context,
-        int? retryAfterMs = null) =>
+        int? retryAfterMs = null,
+        bool detailRestatesCode = true) =>
         new(code, detail)
         {
             Retryable = retryable,
             RetryAfterMs = retryAfterMs,
             RecoveryActions = recoveryActions,
-            Context = context
+            Context = context,
+            DetailRestatesCode = detailRestatesCode
         };
 
     private static ToolErrorInfo CreateForwardedCodeError(
@@ -468,7 +473,8 @@ internal static partial class McpToolErrorFilter
     private static ToolErrorInfo CreateUnknownError(ToolErrorContext? context) =>
         new("tool_failed", "The tool operation failed.")
         {
-            Context = context
+            Context = context,
+            DetailRestatesCode = true
         };
 
     private static CallToolResult CreateResult(ToolErrorInfo error)
@@ -517,8 +523,20 @@ internal static partial class McpToolErrorFilter
             }
         }
 
+        // "element_not_found: No element matched the locator. Cause: Locator did not match any element." says the
+        // same thing twice. The message of the cause is the more exact text. A message that does not start as a
+        // sentence, such as "not_found for 'x'", needs the detail before it.
+        if (error.DetailRestatesCode &&
+            message is not null &&
+            char.IsUpper(message[0]) &&
+            string.IsNullOrWhiteSpace(cause.Details) &&
+            (cause.TypeIsOwnException || UsualExceptionTypes.Contains(cause.Type)))
+        {
+            return Bound($"{error.Code}: {message}", MaxCompatibilityTextLength, text);
+        }
+
         // The type of a usual exception tells nothing that the message does not.
-        var causeSummary = UsualExceptionTypes.Contains(cause.Type) ? "" : cause.Type;
+        var causeSummary = cause.TypeIsOwnException || UsualExceptionTypes.Contains(cause.Type) ? "" : cause.Type;
         if (message is not null)
         {
             causeSummary += causeSummary.Length == 0 ? message : $": {message}";
@@ -773,9 +791,18 @@ internal static partial class McpToolErrorFilter
         {
             Message = hasMessage ? message : null,
             Details = details,
-            MessageUnavailableReason = messageRead.UnavailableReason
+            MessageUnavailableReason = messageRead.UnavailableReason,
+            TypeIsOwnException = IsOwnException(exception)
         };
     }
+
+    /// <summary>
+    /// An exception of this program that derives from a usual type, such as the exception for an ambiguous UI
+    /// Automation locator. Its message has all the information.
+    /// </summary>
+    private static bool IsOwnException(Exception exception) =>
+        exception is InvalidOperationException or ArgumentException &&
+        exception.GetType().Namespace?.StartsWith("WpfToolsMcp.", StringComparison.Ordinal) == true;
 
     private static DiagnosticCauseInfo? NormalizeCause(DiagnosticCauseInfo? cause)
     {
@@ -788,7 +815,8 @@ internal static partial class McpToolErrorFilter
                 Details = BoundOptional(cause.Details, MaxCauseDetailsLength),
                 MessageUnavailableReason = BoundOptional(
                     cause.MessageUnavailableReason,
-                    MaxCauseMessageLength)
+                    MaxCauseMessageLength),
+                TypeIsOwnException = cause.TypeIsOwnException
             };
     }
 
