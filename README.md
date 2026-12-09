@@ -7,6 +7,8 @@
 [![Windows](https://img.shields.io/badge/platform-Windows-0078D6)](https://github.com/mkdevforge/wpf-tools-mcp#install)
 [![License: MIT](https://img.shields.io/github/license/mkdevforge/wpf-tools-mcp)](https://github.com/mkdevforge/wpf-tools-mcp/blob/main/LICENSE)
 
+NuGet package: [MkDevForge.WpfToolsMcp](https://www.nuget.org/packages/MkDevForge.WpfToolsMcp)
+
 WPF Tools MCP lets an MCP client inspect and operate a running WPF app. UI
 Automation handles windows and controls from outside the process. Windows APIs
 capture screenshots and send physical input. An injected agent reads WPF details
