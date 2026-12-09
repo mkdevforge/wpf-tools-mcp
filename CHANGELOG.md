@@ -7,6 +7,9 @@ affect packaging, CI, licensing, or compatibility.
 
 ## [Unreleased]
 
+- Documented how to run the tool with `dnx`, so that running servers do not block
+  an update.
+
 ## [0.1.0-preview.30] - 2026-12-09
 
 - Added `wpf-tools-mcp vm setup --hyper-v-vm <name>` for a Hyper-V VM on the same
