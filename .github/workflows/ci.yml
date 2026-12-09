@@ -17,8 +17,53 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.detect.outputs.code }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+
+      # Documentation is Markdown, the docs folder, and the license. No build or test reads these files.
+      - name: Detect changes outside the documentation
+        id: detect
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          case "$EVENT" in
+            pull_request) range="$PR_BASE...$PR_HEAD" ;;
+            push) range="$PUSH_BEFORE..$PUSH_AFTER" ;;
+            *) range="" ;;
+          esac
+          if [ -z "$range" ] || ! changed=$(git diff --name-only "$range"); then
+            echo "Cannot list the changed files. The tests run."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf 'Changed files:\n%s\n' "$changed"
+          code_files=$(printf '%s\n' "$changed" | grep -vE '\.md$|^docs/|^LICENSE$' || true)
+          if [ -z "$changed" ] || [ -n "$code_files" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only documentation changed. The build and the tests do not run."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build-and-test:
     name: Build and test
+    needs: changes
+    # A skipped job counts as passed for the required check. Skip only when the detection
+    # succeeded and found only documentation.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: windows-latest
     steps:
       - name: Checkout
