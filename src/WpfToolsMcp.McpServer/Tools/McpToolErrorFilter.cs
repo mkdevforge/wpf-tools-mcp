@@ -192,7 +192,8 @@ internal static partial class McpToolErrorFilter
                         : "The tool arguments are invalid.",
                     retryable: false,
                     ["correct_arguments"],
-                    requestContext),
+                    requestContext,
+                    detailRestatesCode: reason is null),
                 invalidRequest,
                 messages);
         }
@@ -376,13 +377,13 @@ internal static partial class McpToolErrorFilter
             "stale_process_candidate" =>
                 CreateKnownError("stale_process_candidate", "The selected process candidate is no longer valid.", true, ["list_process_candidates"], context),
             "stale_session" =>
-                CreateKnownError("stale_session", "The session is no longer valid. If the application still runs, call attach_to_app to use it again.", true, ["attach_to_app"], context),
+                CreateKnownError("stale_session", "The session is no longer valid. If the application still runs, call attach_to_app to use it again.", true, ["attach_to_app"], context, detailRestatesCode: false),
             "stale_window" =>
                 CreateKnownError("stale_window", "The window handle is no longer valid.", true, ["list_windows"], context),
             "window_closed" =>
                 CreateKnownError("stale_window", "The window handle is no longer valid.", true, ["list_windows"], context),
             "vm_busy" =>
-                CreateKnownError("vm_busy", (message ?? "").Replace("vm_busy: ", ""), true, ["wait"], context, retryAfterMs: 30_000),
+                CreateKnownError("vm_busy", (message ?? "").Replace("vm_busy: ", ""), true, ["wait"], context, retryAfterMs: 30_000, detailRestatesCode: false),
             "session_replacement_in_progress" =>
                 CreateKnownError("session_replacement_in_progress", "The session is being replaced.", true, ["retry"], context, retryAfterMs: 250),
             "target_process_still_running" =>
@@ -427,19 +428,22 @@ internal static partial class McpToolErrorFilter
         return error is not null;
     }
 
+    /// <param name="detailRestatesCode">False if the detail tells more than the code, for example what to do.</param>
     private static ToolErrorInfo CreateKnownError(
         string code,
         string detail,
         bool retryable,
         IReadOnlyList<string> recoveryActions,
         ToolErrorContext? context,
-        int? retryAfterMs = null) =>
+        int? retryAfterMs = null,
+        bool detailRestatesCode = true) =>
         new(code, detail)
         {
             Retryable = retryable,
             RetryAfterMs = retryAfterMs,
             RecoveryActions = recoveryActions,
-            Context = context
+            Context = context,
+            DetailRestatesCode = detailRestatesCode
         };
 
     private static ToolErrorInfo CreateForwardedCodeError(
@@ -468,7 +472,8 @@ internal static partial class McpToolErrorFilter
     private static ToolErrorInfo CreateUnknownError(ToolErrorContext? context) =>
         new("tool_failed", "The tool operation failed.")
         {
-            Context = context
+            Context = context,
+            DetailRestatesCode = true
         };
 
     private static CallToolResult CreateResult(ToolErrorInfo error)
@@ -515,6 +520,16 @@ internal static partial class McpToolErrorFilter
             {
                 return Bound($"{error.Code}: {message}", MaxCompatibilityTextLength, text);
             }
+        }
+
+        // "element_not_found: No element matched the locator. Cause: Locator did not match any element." says the
+        // same thing twice. The message of the cause is the more exact text.
+        if (error.DetailRestatesCode &&
+            message is not null &&
+            string.IsNullOrWhiteSpace(cause.Details) &&
+            UsualExceptionTypes.Contains(cause.Type))
+        {
+            return Bound($"{error.Code}: {message}", MaxCompatibilityTextLength, text);
         }
 
         // The type of a usual exception tells nothing that the message does not.

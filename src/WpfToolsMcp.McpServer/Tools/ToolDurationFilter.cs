@@ -35,11 +35,14 @@ internal static class ToolDurationFilter
             return result;
         };
 
-    /// <summary>An error has a fixed form, so only a result without an error gets the duration.</summary>
     internal static CallToolResult AddDuration(CallToolResult result, long durationMs)
     {
-        if (result.IsError is true ||
-            result.StructuredContent is not { ValueKind: JsonValueKind.Object } content ||
+        if (result.IsError is true)
+        {
+            return AddDurationToError(result, durationMs);
+        }
+
+        if (result.StructuredContent is not { ValueKind: JsonValueKind.Object } content ||
             JsonNode.Parse(content.GetRawText()) is not JsonObject json ||
             json.ContainsKey(PropertyName))
         {
@@ -56,6 +59,38 @@ internal static class ToolDurationFilter
             .Select(block => block is TextContentBlock textBlock && IsJson(textBlock.Text, original)
                 ? new TextContentBlock { Text = text }
                 : block)
+            .ToList();
+        return result;
+    }
+
+    /// <summary>
+    /// The error envelope gets the duration next to "error". Its text is not JSON, so the duration goes at its end, in
+    /// the same form as the property. An agent can then also time a call that failed, for example after a timeout.
+    /// </summary>
+    private static CallToolResult AddDurationToError(CallToolResult result, long durationMs)
+    {
+        if (result.StructuredContent is not { ValueKind: JsonValueKind.Object } content ||
+            JsonNode.Parse(content.GetRawText()) is not JsonObject json ||
+            json["error"] is not JsonObject ||
+            json.ContainsKey(PropertyName))
+        {
+            return result;
+        }
+
+        json[PropertyName] = durationMs;
+        result.StructuredContent = JsonSerializer.SerializeToElement(json);
+        var added = false;
+        result.Content = result.Content
+            .Select(block =>
+            {
+                if (added || block is not TextContentBlock textBlock)
+                {
+                    return block;
+                }
+
+                added = true;
+                return new TextContentBlock { Text = $"{textBlock.Text} ({PropertyName}: {durationMs})" };
+            })
             .ToList();
         return result;
     }

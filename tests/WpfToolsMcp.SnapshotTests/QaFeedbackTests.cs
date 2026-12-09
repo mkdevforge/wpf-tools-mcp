@@ -69,7 +69,7 @@ public sealed class QaFeedbackTests
         var error = new ModelContextProtocol.Protocol.CallToolResult
         {
             IsError = true,
-            Content = [new ModelContextProtocol.Protocol.TextContentBlock { Text = "{\"error\":{}}" }],
+            Content = [new ModelContextProtocol.Protocol.TextContentBlock { Text = "element_not_found: Locator did not match any element." }],
             StructuredContent = System.Text.Json.JsonDocument.Parse("{\"error\":{}}").RootElement
         };
         var tool = new ModelContextProtocol.Protocol.Tool
@@ -87,9 +87,36 @@ public sealed class QaFeedbackTests
         {
             Assert.That(result.StructuredContent!.Value.GetProperty("callDurationMs").GetInt64(), Is.EqualTo(42));
             Assert.That(((ModelContextProtocol.Protocol.TextContentBlock)result.Content[0]).Text, Is.EqualTo("{\"a\":1,\"callDurationMs\":42}"));
-            Assert.That(error.StructuredContent!.Value.TryGetProperty("callDurationMs", out _), Is.False);
+            Assert.That(error.StructuredContent!.Value.GetProperty("callDurationMs").GetInt64(), Is.EqualTo(42));
+            Assert.That(((ModelContextProtocol.Protocol.TextContentBlock)error.Content[0]).Text, Is.EqualTo("element_not_found: Locator did not match any element. (callDurationMs: 42)"));
             Assert.That(schema["oneOf"]![0]!["properties"]!["callDurationMs"], Is.Not.Null);
             Assert.That(schema["oneOf"]![1]!["properties"]!["callDurationMs"], Is.Null);
+        });
+    }
+
+    [Test]
+    public void Ambiguity_choices_give_the_common_start_of_the_xpaths_once()
+    {
+        const string start = "/Window/Border/AdornerDecorator/ContentPresenter/Grid/DockPanel/ContentControl/Grid/ItemsControl/ContentPresenter";
+        var six = Enumerable.Range(1, 6)
+            .Select(i => ($"Path (\"Heel\") {(i == 6 ? "not visible" : "visible")}", (string?)$"{start}[{i}]/Canvas/Path"))
+            .ToArray();
+        var text = AmbiguityChoicesText.Format(six, 6);
+
+        // Without a common start, the XPaths do not fit, but all choices do.
+        var different = Enumerable.Range(1, 6)
+            .Select(i => ("Path", (string?)$"/Window/{new string((char)('A' + i), 200)}/Path"))
+            .ToArray();
+        var many = Enumerable.Range(1, 12).Select(i => ($"Button {i}", (string?)null)).ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(text, Does.StartWith("(XPaths start with /Window/Border/AdornerDecorator/ContentPresenter/Grid/DockPanel/ContentControl/Grid/ItemsControl) "));
+            Assert.That(text, Does.Contain("[0] Path (\"Heel\") visible .../ContentPresenter[1]/Canvas/Path"));
+            Assert.That(text, Does.EndWith("[5] Path (\"Heel\") not visible .../ContentPresenter[6]/Canvas/Path"));
+            Assert.That(text, Has.Length.LessThanOrEqualTo(AmbiguityChoicesText.MaxLength));
+            Assert.That(AmbiguityChoicesText.Format(different, 6), Is.EqualTo("[0] Path, [1] Path, [2] Path, [3] Path, [4] Path, [5] Path"));
+            Assert.That(AmbiguityChoicesText.Format(many, 12), Does.StartWith("[0] Button 1, ").And.EndWith("[9] Button 10, and 2 more"));
         });
     }
 

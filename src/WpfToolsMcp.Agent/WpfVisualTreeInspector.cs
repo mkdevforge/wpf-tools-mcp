@@ -744,29 +744,16 @@ internal static partial class WpfVisualTreeInspector
         return string.Join(", ", choices) + (matches.Length > maxMatches ? $", and {matches.Length - maxMatches} more" : "");
     }
 
-    /// <summary>Lists the elements with the index that selects each of them.</summary>
-    /// <summary>The XPath of a choice is a locator for it. The server shows 1024 characters of the message.</summary>
-    private static string DescribeLocatorMatches(IReadOnlyList<(DependencyObject Element, string XPath)> matches)
-    {
-        const int maxMatches = 10;
-        const int maxLength = 800;
-        var text = new System.Text.StringBuilder();
-        var shown = 0;
-        foreach (var (element, xpath) in matches.Take(maxMatches))
-        {
-            var choice = $"[{shown}] {element.GetType().Name}{DescribeLabel(element)}"
-                + (GetVisibleRank(element) == 0 ? "" : " (not visible)")
-                + $" {xpath}";
-            if (shown > 0 && text.Length + choice.Length > maxLength)
-            {
-                break;
-            }
-
-            text.Append(shown++ == 0 ? "" : ", ").Append(choice);
-        }
-
-        return text + (matches.Count > shown ? $", and {matches.Count - shown} more" : "");
-    }
+    /// <summary>Lists the elements with the index that selects each of them. The XPath of a choice is a locator for it.</summary>
+    private static string DescribeLocatorMatches(IReadOnlyList<(DependencyObject Element, string XPath)> matches) =>
+        AmbiguityChoicesText.Format(
+            matches
+                .Take(AmbiguityChoicesText.MaxChoices)
+                .Select(match => (
+                    $"{match.Element.GetType().Name}{DescribeLabel(match.Element)} {(GetVisibleRank(match.Element) == 0 ? "visible" : "not visible")}",
+                    (string?)match.XPath))
+                .ToArray(),
+            matches.Count);
 
     /// <summary>The class name of a WPF element is the full name of its type. A name without a namespace also matches.</summary>
     private static bool MatchesClassName(Type type, string className) =>

@@ -11468,52 +11468,28 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         IReadOnlyList<AutomationElement> matches,
         int maxCandidates)
     {
-        const int maxLength = 800;
         if (matches.Count == 0 || maxCandidates <= 0)
         {
             return "";
         }
 
-        var details = new StringBuilder();
-        details.AppendLine();
-        details.AppendLine("Candidates:");
-        var shown = 0;
-        foreach (var element in matches.Take(maxCandidates))
-        {
-            var line = new StringBuilder($"  [{shown}] ");
-            line.Append(GetXPathLabel(element));
-            AppendCandidateIdentity(line, "name", GetName(element));
-            AppendCandidateIdentity(line, "automationId", GetAutomationId(element));
-            if (TryGetBooleanString(() => element.Properties.IsOffscreen.Value) == "true")
+        var choices = matches
+            .Take(Math.Min(maxCandidates, AmbiguityChoicesText.MaxChoices))
+            .Select(element =>
             {
-                line.Append(", offscreen");
-            }
+                var line = new StringBuilder(GetXPathLabel(element));
+                AppendCandidateIdentity(line, "name", GetName(element));
+                AppendCandidateIdentity(line, "automationId", GetAutomationId(element));
+                line.Append(TryGetBooleanString(() => element.Properties.IsOffscreen.Value) == "true" ? ", offscreen" : ", visible");
+                if (TryGetBooleanString(() => element.Properties.IsEnabled.Value) == "false")
+                {
+                    line.Append(", disabled");
+                }
 
-            if (TryGetBooleanString(() => element.Properties.IsEnabled.Value) == "false")
-            {
-                line.Append(", disabled");
-            }
-
-            if (TryComputeXPathInTopWindow(element) is { } xpath)
-            {
-                line.Append(", ").Append(xpath);
-            }
-
-            if (shown > 0 && details.Length + line.Length > maxLength)
-            {
-                break;
-            }
-
-            details.Append(line).AppendLine();
-            shown++;
-        }
-
-        if (matches.Count > shown)
-        {
-            details.AppendLine($"  ... and {matches.Count - shown} more");
-        }
-
-        return details.ToString().TrimEnd();
+                return (line.ToString(), TryComputeXPathInTopWindow(element));
+            })
+            .ToArray();
+        return Environment.NewLine + "Candidates: " + AmbiguityChoicesText.Format(choices, matches.Count);
     }
 
     /// <summary>The XPath from the top-level window of the element, or null if the element is gone.</summary>

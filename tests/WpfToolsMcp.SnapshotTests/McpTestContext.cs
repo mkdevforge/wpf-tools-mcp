@@ -7,7 +7,7 @@ using ModelContextProtocol.Protocol;
 
 namespace WpfToolsMcp.SnapshotTests;
 
-internal sealed class McpTestContext : IAsyncDisposable
+internal sealed partial class McpTestContext : IAsyncDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -144,13 +144,35 @@ internal sealed class McpTestContext : IAsyncDisposable
             }
         }
 
-        return await _client.CallToolAsync(
+        var result = await _client.CallToolAsync(
             toolName,
             nonNullArguments,
             progress: null,
             options: null,
             cancellationToken);
+        return result.IsError is true ? WithoutErrorDuration(result) : result;
     }
+
+    /// <summary>The duration of a call differs in each run, so snapshots of errors do not have it.</summary>
+    private static CallToolResult WithoutErrorDuration(CallToolResult result)
+    {
+        if (result.StructuredContent is { } structuredContent &&
+            JsonNode.Parse(structuredContent.GetRawText()) is JsonObject json &&
+            json.Remove("callDurationMs"))
+        {
+            result.StructuredContent = JsonSerializer.SerializeToElement(json);
+        }
+
+        result.Content = result.Content
+            .Select(block => block is TextContentBlock text
+                ? new TextContentBlock { Text = ErrorDuration().Replace(text.Text, "") }
+                : block)
+            .ToList();
+        return result;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@" \(callDurationMs: \d+\)$")]
+    private static partial System.Text.RegularExpressions.Regex ErrorDuration();
 
     private static T Deserialize<T>(string toolName, string json)
     {
