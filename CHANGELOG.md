@@ -7,7 +7,16 @@ affect packaging, CI, licensing, or compatibility.
 
 ## [Unreleased]
 
+## [0.1.0-preview.33] - 2026-12-09
+
+- Moved the overlay test control to the upper part of the test window. On the
+  release runner, the taskbar covered it, and the release tests of preview.32
+  failed.
+
 ## [0.1.0-preview.32] - 2026-12-09
+
+This version is not on NuGet because its release tests failed. Its changes are
+in preview.33.
 
 - Fixed a false `mouse_target_occluded` error. UI Automation finds the element at
   a point by the bounds of the elements, so an empty overlay that does not take
@@ -433,7 +442,8 @@ affect packaging, CI, licensing, or compatibility.
 - Restored snapshot tests in CI and fixed package publication to select each
   `.nupkg` file explicitly.
 
-[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.32...HEAD
+[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.33...HEAD
+[0.1.0-preview.33]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.32...v0.1.0-preview.33
 [0.1.0-preview.32]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.31...v0.1.0-preview.32
 [0.1.0-preview.31]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.30...v0.1.0-preview.31
 [0.1.0-preview.30]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.29...v0.1.0-preview.30

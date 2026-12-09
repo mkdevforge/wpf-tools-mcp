@@ -102,11 +102,27 @@ public static class Program
             Canvas.SetTop(element, pair.Item2);
             return element;
         });
+
+        // The overlay covers the button, but it does not take the mouse, as an empty dialog layer. UI Automation
+        // finds the overlay at the point, because it uses the bounds.
+        var underOverlay = Create<Button>("UnderOverlay");
+        underOverlay.Margin = default;
+        underOverlay.Content = "Under overlay";
+        var overlay = new UserControl { IsHitTestVisible = false };
+        AutomationProperties.SetAutomationId(overlay, "Overlay");
+        var overlayStatus = Create<TextBlock>("OverlayStatus");
+        overlayStatus.Text = "outside";
+        underOverlay.MouseEnter += (_, _) => overlayStatus.Text = "inside";
+        // The row is in the upper part of the window, so that the taskbar cannot cover it.
+        var overlayArea = new Grid { Width = 120, Height = 30, Children = { underOverlay, overlay } };
+        Canvas.SetLeft(overlayArea, 260);
         var canvas = new Canvas { Height = 64, Children = { corner, square, covered, cover } };
         foreach (var pair in pairs)
         {
             canvas.Children.Add(pair);
         }
+
+        canvas.Children.Add(overlayArea);
 
         // Two elements have the same ID, and one of them is hidden.
         var twins = new StackPanel { Orientation = Orientation.Horizontal };
@@ -134,24 +150,8 @@ public static class Program
         clipped.Content = "Clipped";
         var clip = new Canvas { Width = 100, Height = 20, ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Children = { clipped } };
 
-        // The overlay covers the button, but it does not take the mouse, as an empty dialog layer. UI Automation
-        // finds the overlay at the point, because it uses the bounds.
-        var underOverlay = Create<Button>("UnderOverlay");
-        underOverlay.Margin = default;
-        underOverlay.Content = "Under overlay";
-        var overlay = new UserControl { IsHitTestVisible = false };
-        AutomationProperties.SetAutomationId(overlay, "Overlay");
-        var overlayStatus = Create<TextBlock>("OverlayStatus");
-        overlayStatus.Text = "outside";
-        underOverlay.MouseEnter += (_, _) => overlayStatus.Text = "inside";
-        var lastRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Children = { clip, new Grid { Width = 120, Height = 30, Children = { underOverlay, overlay } }, overlayStatus }
-        };
-
         var panel = new StackPanel { Background = Brushes.White };
-        foreach (var element in new UIElement[] { menu, menuStatus, hover, hoverStatus, combo, comboStatus, area, areaStatus, contextButton, contextStatus, canvas, shapeStatus, twins, hidden, orders, lastRow })
+        foreach (var element in new UIElement[] { menu, menuStatus, hover, hoverStatus, combo, comboStatus, area, areaStatus, contextButton, contextStatus, canvas, shapeStatus, overlayStatus, twins, hidden, orders, clip })
         {
             panel.Children.Add(element);
         }
