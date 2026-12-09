@@ -179,15 +179,17 @@ public sealed partial class AutomationController
     /// nothing happens, and the result would say that the click worked. Only an element whose type names a menu or
     /// drop-down list is checked, so other clicks get no warning and no delay.
     /// </summary>
+    /// <param name="popupsBefore">The handles of the popups that were open before the click.</param>
     private async Task<string?> CheckSemanticMenuClickAsync(
-        Window window,
+        IntPtr windowHandle,
         ElementHandle handle,
         string methodUsed,
-        int popupsBefore,
+        IReadOnlySet<long> popupsBefore,
         CancellationToken cancellationToken)
     {
-        static bool NamesMenuOpener(string? type) =>
-            type is not null &&
+        // The name of the type without its namespace, which can name a menu for another reason.
+        static bool NamesMenuOpener(string? fullType) =>
+            fullType is not null && fullType[(fullType.LastIndexOf('.') + 1)..] is var type &&
             !type.EndsWith("MenuItem", StringComparison.OrdinalIgnoreCase) &&
             (type.Contains("Menu", StringComparison.OrdinalIgnoreCase) ||
              type.Contains("DropDown", StringComparison.OrdinalIgnoreCase) ||
@@ -198,8 +200,9 @@ public sealed partial class AutomationController
             return null;
         }
 
+        // A popup that opened is a new handle. A tooltip can close at the same time.
         await Task.Delay(Math.Max(UiDelayMs, 200), cancellationToken).ConfigureAwait(false);
-        if (GetOpenPopups(window.Properties.NativeWindowHandle.Value).Count > popupsBefore)
+        if (GetOpenPopups(windowHandle).Any(popup => !popupsBefore.Contains(popup.Handle)))
         {
             return null;
         }

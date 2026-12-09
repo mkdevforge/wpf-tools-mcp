@@ -134,7 +134,7 @@ public sealed partial class AutomationController
         var controlWalker = automation.TreeWalkerFactory.GetControlViewWalker();
         var rawWalker = automation.TreeWalkerFactory.GetRawViewWalker();
         var wpfSearchedWindow = false;
-        if (IsAgentConnected)
+        if (IsAgentConnected && GetAutoBackendRoute(window, locator) != AutoBackendRoute.Uia)
         {
             try
             {
@@ -153,7 +153,8 @@ public sealed partial class AutomationController
                     return window;
                 }
 
-                wpfSearchedWindow = true;
+                // A failed call also returns null, but it ends the connection.
+                wpfSearchedWindow = IsAgentConnected;
             }
             catch (ElementResolutionAmbiguityException)
             {

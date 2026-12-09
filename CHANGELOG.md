@@ -11,11 +11,10 @@ affect packaging, CI, licensing, or compatibility.
   every time with "You cannot call a method on a null-valued expression",
   because the check treated a free VM as busy. `vm setup` then also kept the old
   server in the `wpf-qa-clean` checkpoint.
-- `get_element_properties` with a locator no longer returns a UI Automation
-  element without bounds when a live element has the same automation ID. If UI
-  Automation has only such a removed copy, the tool fails with
-  `uia_element_unavailable`. The tool lets UI Automation search for the
-  automation ID, which is much faster in a large window.
+- `get_element_properties` with a locator lets UI Automation search for the
+  automation ID, which is much faster in a large window. Of two equal matches,
+  the one with bounds comes first. With the bounds of shapes corrected, the
+  element at the place of the WPF element gets the higher score.
 - `click_element` on an item of an open menu is fast again. After the WPF agent
   does not find the locator in the window, the open popups are searched before
   UI Automation searches the whole window.
@@ -44,7 +43,8 @@ affect packaging, CI, licensing, or compatibility.
 - A `root` locator uses a visible element first, so a hidden copy does not make
   it ambiguous. `find_elements` with backend `Wpf` warns that it does not search
   open popups.
-- UI Automation outlines give the control type after a class name.
+- UI Automation outlines, also from `get_visual_tree`, give the control type
+  after a class name.
 
 ## [0.1.0-preview.33] - 2026-12-09
 

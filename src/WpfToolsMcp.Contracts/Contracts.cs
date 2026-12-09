@@ -873,11 +873,11 @@ public sealed record PointerResponse(int XScreen, int YScreen, InteractionEffect
 
 /// <summary>The element that a mouse tool moved to. The elementId selects it again.</summary>
 public sealed record PointerTarget(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Type,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AutomationId,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? XPath,
-    [property: JsonPropertyName("elementId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ElementId);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Type = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AutomationId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? XPath = null,
+    [property: JsonPropertyName("elementId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ElementId = null);
 
 public sealed record InvokeRequest(
     ElementLocator? Locator = null,

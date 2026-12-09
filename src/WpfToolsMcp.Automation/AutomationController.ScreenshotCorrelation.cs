@@ -37,9 +37,20 @@ public sealed partial class AutomationController
         var maxNodes = options.MaxNodes;
         var maxAncestors = options.MaxAncestors;
 
-        var wpfPeers = options.Backend == ScreenshotCorrelationBackend.Wpf
-            ? null
-            : await TryGetWpfPeersAtPointAsync(window, windowHandle, screenPoint, cancellationToken).ConfigureAwait(false);
+        // Only the UIA half needs the peers, so the agent is asked only before it runs.
+        IReadOnlyList<UiaMappingSource>? wpfPeers = null;
+        var peersRead = false;
+        async Task<IReadOnlyList<UiaMappingSource>?> GetWpfPeersAsync()
+        {
+            if (!peersRead)
+            {
+                wpfPeers = await TryGetWpfPeersAtPointAsync(window, windowHandle, screenPoint, cancellationToken).ConfigureAwait(false);
+                peersRead = true;
+            }
+
+            return wpfPeers;
+        }
+
         var backends = new List<ScreenshotCorrelationBackendResult>(2);
         switch (options.Backend)
         {
@@ -71,7 +82,7 @@ public sealed partial class AutomationController
                             windowHandle,
                             screenRegion,
                             screenPoint,
-                            wpfPeers,
+                            await GetWpfPeersAsync().ConfigureAwait(false),
                             maxCandidates,
                             maxNodes,
                             options.IncludeAncestors,
@@ -87,7 +98,7 @@ public sealed partial class AutomationController
                         windowHandle,
                         screenRegion,
                         screenPoint,
-                        wpfPeers,
+                        await GetWpfPeersAsync().ConfigureAwait(false),
                         maxCandidates,
                         maxNodes,
                         options.IncludeAncestors,
@@ -104,7 +115,7 @@ public sealed partial class AutomationController
                     windowHandle,
                     screenRegion,
                     screenPoint,
-                    wpfPeers,
+                    await GetWpfPeersAsync().ConfigureAwait(false),
                     maxCandidates,
                     maxNodes,
                     options.IncludeAncestors,
@@ -134,7 +145,7 @@ public sealed partial class AutomationController
                     windowHandle,
                     screenRegion,
                     screenPoint,
-                    wpfPeers,
+                    await GetWpfPeersAsync().ConfigureAwait(false),
                     maxCandidates,
                     maxNodes,
                     options.IncludeAncestors,
@@ -216,16 +227,19 @@ public sealed partial class AutomationController
         var matches = new List<UiaCorrelationNode>();
         var scannedNodes = 0;
 
-        // One call gets the whole tree with the properties that the scan reads. A walk asks for each child and
-        // property alone, which takes seconds in a window with thousands of elements. FlaUI reads the properties from
-        // the cache while the request is active.
-        var cachedWindow = TryGetCachedRawSubtree(automation, window);
+        // One call for each parent gets its children with the properties that the scan reads. A walk asks for each
+        // child and each property alone, which takes seconds in a window with thousands of elements. While the
+        // request is active, FlaUI reads the properties from the cache. The scan still stops at maxNodes.
         bool scanComplete;
+        var cacheRequest = CreateCorrelationCacheRequest(automation);
+        var cachedWindow = TryGetCachedElement(cacheRequest, window);
         if (cachedWindow is not null)
         {
-            using (CreateCorrelationCacheRequest(automation).Activate())
+            using (cacheRequest.Activate())
             {
-                scanComplete = Scan(cachedWindow, element => element.CachedChildren);
+                scanComplete = Scan(
+                    cachedWindow,
+                    element => element.FindAll(FlaUI.Core.Definitions.TreeScope.Children, FlaUI.Core.Conditions.TrueCondition.Default));
             }
         }
         else
@@ -745,8 +759,7 @@ public sealed partial class AutomationController
     {
         var request = new CacheRequest
         {
-            TreeScope = FlaUI.Core.Definitions.TreeScope.Subtree,
-            TreeFilter = FlaUI.Core.Conditions.TrueCondition.Default,
+            TreeScope = FlaUI.Core.Definitions.TreeScope.Element,
             AutomationElementMode = FlaUI.Core.Definitions.AutomationElementMode.Full
         };
         request.Add(automation.PropertyLibrary.Element.ControlType);
@@ -755,14 +768,14 @@ public sealed partial class AutomationController
         return request;
     }
 
-    /// <summary>The window with its whole raw tree in the cache, or null if UI Automation cannot give it.</summary>
-    private static AutomationElement? TryGetCachedRawSubtree(FlaUI.Core.AutomationBase automation, Window window)
+    /// <summary>The element with the properties of the request in the cache, or null if UI Automation cannot give it.</summary>
+    private static AutomationElement? TryGetCachedElement(CacheRequest request, AutomationElement element)
     {
         try
         {
-            using (CreateCorrelationCacheRequest(automation).Activate())
+            using (request.Activate())
             {
-                return window.FindFirst(FlaUI.Core.Definitions.TreeScope.Element, FlaUI.Core.Conditions.TrueCondition.Default);
+                return element.FindFirst(FlaUI.Core.Definitions.TreeScope.Element, FlaUI.Core.Conditions.TrueCondition.Default);
             }
         }
         catch (Exception ex) when (ex is COMException or FlaUI.Core.Exceptions.FlaUIException or InvalidOperationException or TimeoutException)
@@ -776,12 +789,16 @@ public sealed partial class AutomationController
     {
         if (node.Bounds is not { } bounds ||
             !string.Equals(GetControlTypeName(node.Element), peer.ControlType, StringComparison.OrdinalIgnoreCase) ||
-            !string.IsNullOrEmpty(peer.AutomationId) && !string.Equals(GetAutomationId(node.Element), peer.AutomationId, StringComparison.Ordinal) ||
-            !string.IsNullOrEmpty(peer.Name) && !string.Equals(GetName(node.Element), peer.Name, StringComparison.Ordinal) ||
-            !string.IsNullOrEmpty(peer.ClassName) && !string.Equals(GetClassName(node.Element), peer.ClassName, StringComparison.Ordinal))
+            !SameText(GetAutomationId(node.Element), peer.AutomationId) ||
+            !SameText(GetName(node.Element), peer.Name) ||
+            !SameText(GetClassName(node.Element), peer.ClassName))
         {
             return false;
         }
+
+        // An empty value and a missing one are the same.
+        static bool SameText(string? uia, string? wpf) =>
+            string.Equals(string.IsNullOrEmpty(uia) ? null : uia, string.IsNullOrEmpty(wpf) ? null : wpf, StringComparison.Ordinal);
 
         const int tolerance = 2;
         return Math.Abs(bounds.X - peer.Bounds.X) <= tolerance &&

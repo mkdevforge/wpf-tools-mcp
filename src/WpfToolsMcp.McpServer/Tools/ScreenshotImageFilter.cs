@@ -94,7 +94,8 @@ internal static class ScreenshotImageFilter
                 return [image];
             }
 
-            var factor = (double)originalWidth / width;
+            // The longest edge decides the scale. The other edge is rounded to whole pixels.
+            var factor = (double)Math.Max(originalWidth, originalHeight) / Math.Max(width, height);
             return
             [
                 new TextContentBlock

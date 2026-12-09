@@ -184,16 +184,17 @@ internal static partial class McpToolErrorFilter
         if (exceptions.FirstOrDefault(candidate =>
                 candidate is ArgumentException or JsonException or NotSupportedException or McpException) is { } invalidRequest)
         {
+            var hasReason = TryGetExceptionMessage(invalidRequest, messages, out var reason) && !string.IsNullOrWhiteSpace(reason);
             return WithCause(
                 CreateKnownError(
                     "invalid_request",
-                    TryGetExceptionMessage(invalidRequest, messages, out var reason) && !string.IsNullOrWhiteSpace(reason)
+                    hasReason
                         ? Bound($"The tool arguments are invalid: {reason}", MaxDetailLength, "The tool arguments are invalid.")
                         : "The tool arguments are invalid.",
                     retryable: false,
                     ["correct_arguments"],
                     requestContext,
-                    detailRestatesCode: reason is null),
+                    detailRestatesCode: !hasReason),
                 invalidRequest,
                 messages);
         }

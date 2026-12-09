@@ -2361,7 +2361,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     return response;
                 }
 
-                var popupsBefore = GetOpenPopups(window.Properties.NativeWindowHandle.Value).Count;
+                var clickedWindowHandle = window.Properties.NativeWindowHandle.Value;
+                var popupsBefore = GetOpenPopups(clickedWindowHandle).Select(popup => popup.Handle).ToHashSet();
                 var wpfClick = await TryInvokeWpfAsync(elementId, handle, cancellationToken).ConfigureAwait(false);
                 if (wpfClick is not null)
                 {
@@ -2369,7 +2370,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     trace?.SetSummary($"method={wpfClick.MethodUsed}");
                     return new ClickElementResponse(true, wpfClick.MethodUsed ?? "wpf_invoke", effects.ToContract())
                     {
-                        Warning = await CheckSemanticMenuClickAsync(window, handle, wpfClick.MethodUsed ?? "wpf_invoke", popupsBefore, cancellationToken).ConfigureAwait(false)
+                        Warning = await CheckSemanticMenuClickAsync(clickedWindowHandle, handle, wpfClick.MethodUsed ?? "wpf_invoke", popupsBefore, cancellationToken).ConfigureAwait(false)
                     };
                 }
 
@@ -2441,7 +2442,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     return response;
                 }
 
-                var popupsBefore = GetOpenPopups(window.Properties.NativeWindowHandle.Value).Count;
+                var clickedWindowHandle = window.Properties.NativeWindowHandle.Value;
+                var popupsBefore = GetOpenPopups(clickedWindowHandle).Select(popup => popup.Handle).ToHashSet();
                 var wpfClick = await TryInvokeWpfAsync(
                     wpfTarget.ElementId,
                     wpfTarget.Handle,
@@ -2452,7 +2454,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     trace?.SetSummary($"method={wpfClick.MethodUsed}");
                     return new ClickElementResponse(true, wpfClick.MethodUsed ?? "wpf_invoke", effects.ToContract())
                     {
-                        Warning = await CheckSemanticMenuClickAsync(window, wpfTarget.Handle, wpfClick.MethodUsed ?? "wpf_invoke", popupsBefore, cancellationToken).ConfigureAwait(false)
+                        Warning = await CheckSemanticMenuClickAsync(clickedWindowHandle, wpfTarget.Handle, wpfClick.MethodUsed ?? "wpf_invoke", popupsBefore, cancellationToken).ConfigureAwait(false)
                     };
                 }
 
@@ -8873,7 +8875,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                         warnings = [GetAutoAgentFallbackWarning()];
                         var failure = GetWpfBackendFailure();
                         fallback = CreateWpfToUiaFallback(
-                            attempted: autoInject && GetAutoAgentAttemptSequence() != attemptSequence,
+                            attempted: GetAutoAgentAttemptSequence() != attemptSequence,
                             failure: failure);
                     }
                     else
@@ -9140,7 +9142,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                         warnings = [GetAutoAgentFallbackWarning()];
                         var failure = GetWpfBackendFailure();
                         fallback = CreateWpfToUiaFallback(
-                            attempted: autoInject && GetAutoAgentAttemptSequence() != attemptSequence,
+                            attempted: GetAutoAgentAttemptSequence() != attemptSequence,
                             failure: failure);
                     }
                     else
@@ -12069,21 +12071,17 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             var sameLabel = cachedChildren
                 .Where(sibling => string.Equals(sibling.Label, label, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
-            if (sameLabel.Length <= 1)
-            {
-                return label;
-            }
-
             var childRuntimeId = TryGetRuntimeId(child);
             var cachedIndex = childRuntimeId is null
                 ? -1
                 : Array.FindIndex(sameLabel, sibling => sibling.RuntimeId?.SequenceEqual(childRuntimeId) is true);
             if (cachedIndex >= 0)
             {
-                return $"{label}[{cachedIndex + 1}]";
+                return sameLabel.Length == 1 ? label : $"{label}[{cachedIndex + 1}]";
             }
 
-            // An element without a runtime ID: compare as before.
+            // The list does not have the child, for example because the application just added it, or the child
+            // has no runtime ID. Walk the children as before.
         }
 
         var siblings = GetChildren(parent, walker)

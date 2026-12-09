@@ -27,7 +27,8 @@ internal static class TreeOutline
 
     public static GetVisualTreeResponse ToOutline(GetVisualTreeResponse tree)
     {
-        var outline = Write(Create(tree.Root), out var complete);
+        // get_visual_tree can return a UI Automation tree. Its segments are class names, as in get_uia_tree.
+        var outline = Write(Create(tree.Root, tree.BackendUsed == InspectionBackend.Uia), out var complete);
         return tree with
         {
             Root = tree.Root with { Children = [] },
@@ -49,14 +50,17 @@ internal static class TreeOutline
         };
     }
 
-    private static Line Create(TreeNode node) =>
+    private static Line Create(TreeNode node, bool uia) =>
         new(
             node.XPath,
             node.AutomationId,
             node.Name,
             node.IsEnabled == false ? "disabled" : null,
             node.ChildrenCount - node.Children.Count,
-            node.Children.Select(Create));
+            node.Children.Select(child => Create(child, uia)))
+        {
+            Type = uia && !string.Equals(GetSegmentLabel(node.XPath), node.Type, StringComparison.OrdinalIgnoreCase) ? node.Type : null
+        };
 
     private static Line Create(UiaTreeNode node) =>
         new(node.UiaXPath, node.AutomationId, node.Name, null, node.ChildrenCount - node.Children.Count, node.Children.Select(Create))

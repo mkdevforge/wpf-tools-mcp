@@ -1011,7 +1011,8 @@ internal static partial class WpfVisualTreeInspector
                 local = new System.Windows.Rect(0, 0, fe.ActualWidth, fe.ActualHeight);
             }
 
-            if (element is System.Windows.Shapes.Shape shape &&
+            // A hidden shape keeps the content bounds of its last drawing.
+            if (element is System.Windows.Shapes.Shape { IsVisible: true } shape &&
                 VisualTreeHelper.GetContentBounds(shape) is { IsEmpty: false, Width: > 0, Height: > 0 } drawn)
             {
                 local = drawn;

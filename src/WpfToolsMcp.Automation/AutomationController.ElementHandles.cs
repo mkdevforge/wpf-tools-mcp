@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Runtime.InteropServices;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using WpfToolsMcp.AgentProtocol;
@@ -1055,15 +1056,8 @@ public sealed partial class AutomationController
             {
                 return ResolveUiaElementByWpfHandleForProperties(window, controlWalker, rawWalker, target.ElementId, target.Handle);
             }
-            catch (InvalidOperationException ex) when (
-                ex.Message.StartsWith("stale_element:", StringComparison.Ordinal) ||
-                ex.Message.StartsWith("uia_element_unavailable:", StringComparison.Ordinal))
+            catch (InvalidOperationException ex) when (ex.Message.StartsWith("stale_element:", StringComparison.Ordinal))
             {
-                if (attempt == maxAttempts && ex.Message.StartsWith("uia_element_unavailable:", StringComparison.Ordinal))
-                {
-                    throw;
-                }
-
                 if (attempt == maxAttempts)
                 {
                     throw new InvalidOperationException(
@@ -1159,27 +1153,20 @@ public sealed partial class AutomationController
             throw new InvalidOperationException($"stale_element: not_found for '{elementId}'. Call resolve_element again.");
         }
 
-        // UI Automation can keep the element of a control that the application removed, or of an item container
-        // that it uses again. That element has no bounds. A WPF element with bounds is never such an element.
-        var wpfHasBounds = handle.Bounds is { } wpfBounds && HasUsableBounds(wpfBounds);
+        // UI Automation can keep the element of a control that the application removed. It has no bounds, so of two
+        // elements with the same score, the one with bounds comes first. An element that is scrolled out of view
+        // has no bounds either, so an element without bounds is not excluded. Each element is read once.
+        var live = ranked.ToDictionary(c => c.Element, c => HasLiveBounds(c.Element), ReferenceEqualityComparer.Instance);
         var ordered = ranked
-            .OrderBy(c => wpfHasBounds && !HasLiveBounds(c.Element) ? 1 : 0)
-            .ThenByDescending(c => c.Score)
-            .ThenBy(c => HasLiveBounds(c.Element) ? 0 : 1)
+            .OrderByDescending(c => c.Score)
+            .ThenBy(c => live[c.Element] ? 0 : 1)
             .ThenBy(c => GetXPathDepth(c.XPath))
             .ThenBy(c => c.XPath, StringComparer.Ordinal)
             .ToArray();
 
-        if (wpfHasBounds && !HasLiveBounds(ordered[0].Element))
-        {
-            throw new InvalidOperationException(
-                $"uia_element_unavailable: UI Automation has only a removed copy of the WPF element {handle.Type} \"{handle.AutomationId ?? handle.Name}\", without bounds. "
-                + "The application can create its elements again. Call the tool again, or use a WPF tool such as get_computed_properties.");
-        }
-
         var bestScore = ordered[0].Score;
-        var bestIsLive = HasLiveBounds(ordered[0].Element);
-        var ties = ordered.TakeWhile(c => c.Score == bestScore && HasLiveBounds(c.Element) == bestIsLive).ToArray();
+        var bestIsLive = live[ordered[0].Element];
+        var ties = ordered.TakeWhile(c => c.Score == bestScore && live[c.Element] == bestIsLive).ToArray();
         if (ties.Length > 1)
         {
             if (!allowAmbiguous)
@@ -1244,7 +1231,15 @@ public sealed partial class AutomationController
         var automation = window.Automation;
         var condition = automation.ConditionFactory.ByAutomationId(handle.AutomationId)
             .And(new FlaUI.Core.Conditions.PropertyCondition(automation.PropertyLibrary.Element.IsControlElement, true));
-        return window.FindAll(FlaUI.Core.Definitions.TreeScope.Subtree, condition);
+        try
+        {
+            return window.FindAll(FlaUI.Core.Definitions.TreeScope.Subtree, condition);
+        }
+        catch (Exception ex) when (ex is COMException or FlaUI.Core.Exceptions.FlaUIException || IsUiaElementRemoved(ex))
+        {
+            // The application changed its tree during the search. The walk handles each element alone.
+            return EnumerateSelfAndDescendantsDepthFirst(window, controlWalker);
+        }
     }
 
     private static int ScoreUiaCandidateForWpfHandle(AutomationElement element, ElementHandle handle)
