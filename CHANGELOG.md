@@ -22,7 +22,7 @@ affect packaging, CI, licensing, or compatibility.
   opened while its window was not in front, for example after `click_element`.
 - **Changed:** The index in a WPF XPath now counts hidden siblings too, so an
   element has the same XPath in all tools. Saved XPaths with an index can change.
-- XPaths of UI Automation elements start with `uia:` in all search results. WPF
+- XPaths of UI Automation elements start with `uia:` in all results. WPF
   tools accept the `elementId` of a UI Automation element.
 - Errors for an ambiguous locator list the choices in the error text.
 - **Changed:** A tool fails if the call has an argument that the tool does not

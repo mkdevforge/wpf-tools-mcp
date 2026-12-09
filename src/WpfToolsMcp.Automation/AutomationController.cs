@@ -6090,7 +6090,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             Type: GetXPathLabel(element),
             AutomationId: GetAutomationId(element),
             Name: GetName(element),
-            XPath: xpath,
+            XPath: string.IsNullOrWhiteSpace(xpath) ? null : ToUiaXPath(xpath),
             Bounds: bounds,
             IsEnabled: isEnabled,
             IsOffscreen: isOffscreen);
@@ -9361,7 +9361,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 id,
                 out _,
                 UiaHandleResolutionMode.ObserveCurrentXPathOccupant);
-            var uiaResponseFromId = new GetPathToElementResponse(InspectionBackend.Uia, handle.XPath)
+            var uiaResponseFromId = new GetPathToElementResponse(InspectionBackend.Uia, ToUiaXPath(handle.XPath))
             {
                 WindowHandleUsed = handle.WindowHandle
             };
@@ -9394,7 +9394,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         var element = ResolveElement(window, locator!, controlWalker, rawWalker);
         var xpath = ComputeXPath(window, element, rawWalker);
 
-        var responseUia = new GetPathToElementResponse(InspectionBackend.Uia, xpath)
+        var responseUia = new GetPathToElementResponse(InspectionBackend.Uia, ToUiaXPath(xpath))
         {
             WindowHandleUsed = window.Properties.NativeWindowHandle.Value.ToInt64()
         };
@@ -9560,7 +9560,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             maxSerializedValueCharacters: maxSerializedValueCharacters,
             maxXPathLength: maxValueLength);
         var boundedXPath = BoundedPropertyValueSerializer.SerializeXPath(
-            xpath,
+            ToUiaXPath(xpath),
             valueBudget,
             out var xpathOmitted);
         var summary = new ElementSummary(
@@ -12647,7 +12647,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 Type: type,
                 AutomationId: GetAutomationId(element),
                 Name: GetName(element),
-                XPath: UiaXPathPrefix + xpath,
+                XPath: ToUiaXPath(xpath),
                 ClassName: GetClassName(element),
                 Bounds: bounds,
                 ElementId: elementId)
@@ -12661,7 +12661,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             Type: type,
             AutomationId: GetAutomationId(element),
             Name: GetName(element),
-            XPath: UiaXPathPrefix + xpath,
+            XPath: ToUiaXPath(xpath),
             ElementId: elementId);
     }
 

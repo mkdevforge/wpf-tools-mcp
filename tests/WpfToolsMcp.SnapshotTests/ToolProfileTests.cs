@@ -1094,6 +1094,7 @@ public sealed class ToolProfileTests
                 "locator",
                 "maxSteps",
                 "mode",
+                "outline",
                 "restoreFocus",
                 "sessionId",
                 "windowHandle"
