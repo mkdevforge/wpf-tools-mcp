@@ -80,9 +80,14 @@ Use `get_visual_tree` when hierarchy matters. Set a small depth and node budget,
 then inspect a subtree if the first response is too broad. For a large tree, set
 `outline=true` to get text with one short line per element instead of JSON.
 
-XPaths from `get_uia_tree` start with `uia:`. Tools that accept a UIA element
+XPaths of UI Automation elements start with `uia:`. Tools that accept a UIA element
 use them as they are. Tools that read WPF data reject them, because the two
-trees contain different elements.
+trees contain different elements. They accept the `elementId` of a UI Automation
+element, and find the WPF element for it.
+
+Interaction tools and tools that read WPF data connect to the WPF agent on first
+use. In the `diagnostics` profile, the tree, search, and screenshot tools use UI
+Automation until then. Call `inject_agent` first to use WPF data from the start.
 
 Use `find_elements` when you know some identity text or control type. Search is
 bounded by a result limit and 5 seconds, and returns stable ordering, match counts, scan counts, truncation, and
@@ -137,7 +142,9 @@ when one field is not unique:
 
 Strict resolution is the default. An ambiguous result includes bounded
 candidates instead of choosing one. `index` is zero-based for match selection.
-XPath child indexes are one-based, as in `/Window/Grid/Button[2]`.
+XPath child indexes are one-based, as in `/Window/Grid/Button[2]`. They count
+hidden siblings too. A locator also finds an element in an open menu, drop-down
+list, or tooltip of the window.
 
 `resolve_element` returns a reusable `elementId`. This avoids repeating a tree
 scan and preserves the resolved UIA or WPF backend. An element ID is not a
@@ -173,7 +180,8 @@ Prefer semantic operations because they do not depend on pointer position:
 
 - `invoke` uses an invocation pattern.
 - `set_value` writes a supported text or range value.
-- `select_item` selects combo-box, list, tab, or tree items.
+- `select_item` selects combo-box, list, tab, or tree items. `list_items` shows
+  their texts and indexes.
 - `scroll_to_element` uses available scroll patterns or WPF support.
 - `realize_item` asks a UIA item-container provider to create one virtualized
   item by provider index or exact name.
@@ -186,8 +194,11 @@ mouse.
 Use `hover` for tooltips and hover states. It moves the mouse to an element or a
 point, does not click, and leaves the pointer there. Use `mouse_wheel` to zoom or
 scroll with the wheel. `drag` starts at an element or at `fromX` and `fromY`.
+The mouse goes to a point that belongs to the element. If another element covers
+the target, the tool fails with `mouse_target_occluded` and names that element.
 These tools, `mouse_click`, `type_text`, and `send_keys` may require foreground
-activation and physical desktop input.
+activation and physical desktop input. In `effects`, `foregroundActivated` is
+`true` only if the call had to put the window in front.
 
 Set `allowForegroundActivation` or `allowPhysicalInput` to `false` on the
 session when those effects are unacceptable. Individual action tools can accept
@@ -197,7 +208,8 @@ report the effects that occurred.
 After an action, verify a concrete postcondition. Useful choices are:
 
 - `wait_for` for visibility, enabled state, text, focus, window state, bounds,
-  or a structured combination of conditions
+  or a structured combination of conditions. A check that starts before the
+  timeout counts, even if it ends later
 - `get_element_properties` or a focused WPF diagnostic
 - `take_screenshot` for rendered output
 - `find_elements` when an action creates or removes controls. With
