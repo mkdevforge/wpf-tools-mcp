@@ -33,6 +33,8 @@ public sealed partial class AutomationController
                 await WaitForWpfValueConditionAsync(request, condition, cancellationToken).ConfigureAwait(false),
             WaitConditionKind.WindowOpen or WaitConditionKind.WindowClosed =>
                 await WaitForWindowConditionAsync(request, condition, cancellationToken).ConfigureAwait(false),
+            WaitConditionKind.Hidden =>
+                await WaitForHiddenAsync(request, condition, cancellationToken).ConfigureAwait(false),
             _ => await WaitForElementConditionAsync(request, condition, cancellationToken).ConfigureAwait(false)
         };
 
@@ -188,6 +190,245 @@ public sealed partial class AutomationController
                 lastObservation: null,
                 lastObservedValue: CreateUnavailableObservedValue("condition_not_observed"));
         }
+    }
+
+    /// <summary>
+    /// Waits until no element that matches is visible, for example until a progress indicator closes. An
+    /// element that does not exist is not visible, and neither is an element of a window that closed.
+    /// </summary>
+    private async Task<WaitForResponse> WaitForHiddenAsync(
+        WaitForRequest request,
+        WaitCondition condition,
+        CancellationToken cancellationToken)
+    {
+        const string state = "hidden";
+        if ((request.Locator is null) == string.IsNullOrWhiteSpace(request.ElementId))
+        {
+            throw new ArgumentException("wait_for element conditions require exactly one of: locator OR elementId.");
+        }
+
+        if (condition.PropertyName is not null || condition.DataContextPath is not null || condition.Window is not null ||
+            condition.Comparison is not null || condition.Expected is not null || condition.HoldForMs is not null)
+        {
+            throw new ArgumentException("condition kind Hidden accepts no other values.");
+        }
+
+        var timeoutMs = Math.Clamp(request.TimeoutMs, 0, MaxWaitTimeoutMs);
+        var pollIntervalMs = Math.Clamp(request.PollIntervalMs, MinWaitPollIntervalMs, MaxWaitPollIntervalMs);
+        await ConnectAgentBeforeWaitAsync(request, cancellationToken).ConfigureAwait(false);
+        var start = Stopwatch.GetTimestamp();
+
+        // A slow call to the agent must not run past the timeout.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (timeoutMs > 0)
+        {
+            deadline.CancelAfter(TimeSpan.FromMilliseconds(timeoutMs));
+        }
+        var attempts = 0;
+        WaitForObservation? observation = null;
+        var backend = WaitBackendForRequest(request);
+        try
+        {
+            while (true)
+            {
+                attempts++;
+                bool visible;
+                (visible, observation, backend) = await FindVisibleMatchAsync(request, deadline.Token).ConfigureAwait(false);
+                if (!visible)
+                {
+                    return new WaitForResponse(Succeeded: true, state, GetElapsedMilliseconds(start), attempts)
+                    {
+                        BackendUsed = backend,
+                        LastObservedValue = BooleanObservedValue(false)
+                    };
+                }
+
+                var elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                if (elapsedMs >= timeoutMs)
+                {
+                    break;
+                }
+
+                await Task.Delay(Math.Min(pollIntervalMs, Math.Max(1, timeoutMs - (int)elapsedMs)), deadline.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            // The timeout ended the wait.
+        }
+
+        return CreateLegacyWaitTimeoutResponse(
+            state,
+            backend,
+            timeoutMs,
+            start,
+            attempts,
+            observation,
+            BooleanObservedValue(true),
+            "visible",
+            request.ThrowOnTimeout);
+    }
+
+    /// <summary>
+    /// Finds a visible element that matches. Several visible matches also count as visible, without an observation.
+    /// </summary>
+    private async Task<(bool Visible, WaitForObservation? Observation, WaitBackend Backend)> FindVisibleMatchAsync(
+        WaitForRequest request,
+        CancellationToken cancellationToken)
+    {
+        var application = EnsureAttached();
+        var automation = EnsureAutomation();
+        var rawWalker = automation.TreeWalkerFactory.GetRawViewWalker();
+        var controlWalker = automation.TreeWalkerFactory.GetControlViewWalker();
+        if (!string.IsNullOrWhiteSpace(request.ElementId))
+        {
+            var elementId = request.ElementId.Trim();
+            var handle = RequireHandle(elementId);
+            var handleBackend = handle.Backend == InspectionBackend.Wpf ? WaitBackend.Wpf : WaitBackend.Uia;
+            if (TryFindWindow(handle.WindowHandle) is not { } handleWindow)
+            {
+                return (false, null, handleBackend);
+            }
+
+            if (handle.Backend == InspectionBackend.Wpf)
+            {
+                try
+                {
+                    var element = await ResolveWpfElementRefAsync(
+                        handle,
+                        handle.WindowHandle,
+                        visibleOnly: true,
+                        includeOffViewport: true,
+                        interactiveOnly: false,
+                        InteractiveMode.Heuristic,
+                        cancellationToken,
+                        allowHandleRecovery: false).ConfigureAwait(false);
+                    return (true, ToObservation(element), WaitBackend.Wpf);
+                }
+                catch (InvalidOperationException ex) when (IsWaitableWpfNotFound(ex) || IsWpfAgentStaleOrNotFound(ex))
+                {
+                    return (false, null, WaitBackend.Wpf);
+                }
+            }
+
+            try
+            {
+                var element = ResolveUiaElementById(handleWindow, rawWalker, elementId, out _, UiaHandleResolutionMode.RequireRegisteredIdentity);
+                return IsVisibleUia(handleWindow, element, includeOffViewport: true)
+                    ? (true, BuildWaitObservation(handleWindow, element, rawWalker, handle.XPath), WaitBackend.Uia)
+                    : (false, null, WaitBackend.Uia);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException { Message: var message } && message.StartsWith("stale_element:", StringComparison.Ordinal) ||
+                                       IsUiaElementRemoved(ex))
+            {
+                return (false, null, WaitBackend.Uia);
+            }
+        }
+
+        var locator = request.Locator!;
+        Window window;
+        if (request.WindowHandle is { } windowHandle)
+        {
+            if (TryFindWindow(windowHandle) is not { } requested)
+            {
+                return (false, null, WaitBackendForRequest(request));
+            }
+
+            window = requested;
+        }
+        else
+        {
+            window = FindMainWindow(application, automation);
+        }
+
+        var hwnd = window.Properties.NativeWindowHandle.Value;
+        if (request.Backend != InspectionBackend.Uia && GetAutoBackendRoute(window, locator) != AutoBackendRoute.Uia)
+        {
+            var client = request.Backend == InspectionBackend.Wpf
+                ? await EnsureAgentConnectedAsync(cancellationToken).ConfigureAwait(false)
+                : await EnsureAgentConnectedOrNullAsync(cancellationToken).ConfigureAwait(false);
+            if (client is not null)
+            {
+                try
+                {
+                    var element = await ResolveWpfElementRefAsync(
+                        locator,
+                        hwnd.ToInt64(),
+                        visibleOnly: true,
+                        includeOffViewport: true,
+                        interactiveOnly: false,
+                        InteractiveMode.Heuristic,
+                        cancellationToken).ConfigureAwait(false);
+                    return (true, ToObservation(element), WaitBackend.Wpf);
+                }
+                catch (InvalidOperationException ex) when (IsAutoWpfLocatorAmbiguous(ex))
+                {
+                    return (true, null, WaitBackend.Wpf);
+                }
+                catch (InvalidOperationException ex) when (IsWaitableWpfNotFound(ex))
+                {
+                    // The agent searches only the window. A menu or tooltip has a window of its own.
+                    if (request.Backend == InspectionBackend.Wpf || !string.IsNullOrWhiteSpace(locator.XPath))
+                    {
+                        return (false, null, WaitBackend.Wpf);
+                    }
+
+                    foreach (var popup in GetOpenPopups(hwnd))
+                    {
+                        if (TryFindWindow(popup.Handle) is { } popupWindow &&
+                            FindVisibleUia(popupWindow) is { Visible: true } match)
+                        {
+                            return match;
+                        }
+                    }
+
+                    return (false, null, WaitBackend.Wpf);
+                }
+            }
+        }
+
+        // UI Automation shows the open popups of a window as its children.
+        return FindVisibleUia(window);
+
+        (bool Visible, WaitForObservation? Observation, WaitBackend Backend) FindVisibleUia(Window scope)
+        {
+            try
+            {
+                var element = ResolveElement(scope, locator, controlWalker, rawWalker, ActionKind.Inspect, visibleOnly: true, includeOffViewport: true);
+                return (true, BuildWaitObservation(scope, element, rawWalker, locator.XPath), WaitBackend.Uia);
+            }
+            catch (UiaLocatorAmbiguousException)
+            {
+                return (true, null, WaitBackend.Uia);
+            }
+            catch (InvalidOperationException ex) when (ex.Message.StartsWith("ambiguous_element:", StringComparison.Ordinal))
+            {
+                return (true, null, WaitBackend.Uia);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException && (IsWaitableNotFound((InvalidOperationException)ex) ||
+                                                                          ex.Message.StartsWith("element_not_found:", StringComparison.Ordinal) ||
+                                                                          ex.Message.Contains("out of range", StringComparison.Ordinal)) ||
+                                       IsUiaElementRemoved(ex))
+            {
+                return (false, null, WaitBackend.Uia);
+            }
+        }
+
+        Window? TryFindWindow(long handle)
+        {
+            try
+            {
+                return FindWindowByHandle(application, automation, handle);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or COMException || IsUiaElementRemoved(ex))
+            {
+                // The window closed.
+                return null;
+            }
+        }
+
+        static WaitForObservation ToObservation(ElementRef element) =>
+            new(element.Type, element.AutomationId, element.Name, element.XPath, element.Bounds, IsEnabled: null, IsOffscreen: false);
     }
 
     /// <summary>The first connection can take some seconds. It must not use the time for the condition.</summary>
@@ -1723,6 +1964,7 @@ public sealed partial class AutomationController
         WaitConditionKind.DataContextValue => "data_context_value",
         WaitConditionKind.WindowOpen => "window_open",
         WaitConditionKind.WindowClosed => "window_closed",
+        WaitConditionKind.Hidden => "hidden",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null)
     };
 

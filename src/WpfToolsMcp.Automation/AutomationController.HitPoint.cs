@@ -59,6 +59,53 @@ public sealed partial class AutomationController
                 cancellationToken);
     }
 
+    /// <summary>
+    /// UI Automation finds the element at a point by the bounds of the elements, also of an element that is
+    /// hidden or does not take the mouse, such as an empty overlay. WPF hit testing skips these elements and knows
+    /// the shape of an element. So in a WPF window with a connected agent, the point comes from WPF. If WPF does not
+    /// find the element, UI Automation decides as before.
+    /// </summary>
+    /// <param name="defaultPoint">The point for an element that UI Automation cannot find by its place.</param>
+    private async Task<Point> GetUiaHitPointAsync(
+        Window window,
+        AutomationElement element,
+        Point defaultPoint,
+        string operation,
+        CancellationToken cancellationToken)
+    {
+        if (GetAutoBackendRoute(window) != AutoBackendRoute.Uia &&
+            await EnsureAgentConnectedOrNullAsync(cancellationToken).ConfigureAwait(false) is { } client &&
+            AgentSupportsCapability(client, AgentProtocolCapabilities.GetHitPointForUia))
+        {
+            try
+            {
+                var hit = await client.CallAsync<GetWpfHitPointResponse>(
+                    AgentProtocolCapabilities.GetHitPoint,
+                    new GetWpfHitPointRequest(window.Properties.NativeWindowHandle.Value.ToInt64())
+                    {
+                        Uia = new UiaMappingSource(
+                            element.ControlType.ToString(),
+                            GetAutomationId(element),
+                            GetName(element),
+                            GetClassName(element),
+                            ToRect(element.BoundingRectangle))
+                    },
+                    cancellationToken).ConfigureAwait(false);
+                var point = new Point(hit.X, hit.Y);
+                if (IsWindowAt(window, point))
+                {
+                    return point;
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or IOException || IsUiaElementRemoved(ex))
+            {
+                // For example a window that WPF does not show, or an element without an automation peer.
+            }
+        }
+
+        return GetUiaHitPoint(EnsureAutomation(), window, element, defaultPoint, operation);
+    }
+
     /// <param name="defaultPoint">The point for an element that UI Automation cannot find by its place.</param>
     private static Point GetUiaHitPoint(
         FlaUI.Core.AutomationBase automation,

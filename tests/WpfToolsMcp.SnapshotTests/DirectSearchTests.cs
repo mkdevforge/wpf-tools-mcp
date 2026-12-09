@@ -218,11 +218,11 @@ public sealed class DirectSearchTests
                 {
                     Assert.That(capped!.Code, Is.EqualTo("ambiguous_element"));
                     Assert.That(capped.Context!.Backend, Is.EqualTo(backend));
-                    Assert.That(capped.Context.ReturnedCandidates, Is.EqualTo(5));
-                    Assert.That(capped.Context.DiscoveredCandidates, Is.GreaterThan(5));
+                    Assert.That(capped.Context.ReturnedCandidates, Is.EqualTo(10));
+                    Assert.That(capped.Context.DiscoveredCandidates, Is.GreaterThan(10));
                     Assert.That(capped.Context.Truncated, Is.True);
-                    Assert.That(capped.Context.Candidates, Has.Count.EqualTo(5));
-                    Assert.That(capped.Context.Candidates!.Select(candidate => candidate.Index), Is.EqualTo(new[] { 0, 1, 2, 3, 4 }));
+                    Assert.That(capped.Context.Candidates, Has.Count.EqualTo(10));
+                    Assert.That(capped.Context.Candidates!.Select(candidate => candidate.Index), Is.EqualTo(Enumerable.Range(0, 10)));
                     Assert.That(capped.Context.Candidates!.Select(candidate => candidate.ElementId), Is.Unique);
                 });
 

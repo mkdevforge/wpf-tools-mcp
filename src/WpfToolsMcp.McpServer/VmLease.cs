@@ -103,7 +103,7 @@ internal sealed class VmLease(TimeProvider time)
         lock (_lock)
         {
             return GetHolder() is { } holder
-                ? new VmLeaseInfo(holder.ClientName, holder.Since, holder.LastCall, holder.SessionId == sessionId)
+                ? new VmLeaseInfo(Held: true, holder.ClientName, holder.Since, holder.LastCall, holder.SessionId == sessionId)
                 : null;
         }
     }

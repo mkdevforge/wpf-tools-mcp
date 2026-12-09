@@ -253,6 +253,7 @@ public static class CoreInspectionTools
         [Description("Number of frames to capture (2-300)")] int frameCount = 12,
         [Description("Delay after each completed frame; total requested delay must not exceed 30000 ms")] int intervalMs = 100,
         [Description("Optional parent directory for the generated sequence directory")] string? outputDirectory = null,
+        [Description(ScreenshotImageFilter.SequenceDescription)] bool includeImage = false,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
         {
@@ -305,7 +306,7 @@ public static class CoreInspectionTools
             return outline ? TreeOutline.ToOutline(tree) : tree;
         });
 
-    [McpServerTool(Name = "find_elements", UseStructuredContent = true), Description("Find deterministic, bounded matches without dumping the full tree.")]
+    [McpServerTool(Name = "find_elements", UseStructuredContent = true), Description("Find deterministic, bounded matches without dumping the full tree. The order is the order of the tree, which locator.index counts. Without root, when the WPF agent searched the window, popupMatches has the matches in its open menus, drop-down lists, and tooltips.")]
     public static Task<FindElementsResponse> FindElements(
         SessionManager sessions,
         [Description("Session ID")] string sessionId,
@@ -531,7 +532,7 @@ public static class CoreWpfDiagnosticsTools
         [Description("Element locator")] CoreElementLocator? locator = null,
         [Description("Element ID")] string? elementId = null,
         [Description("Optional native window handle")] long? windowHandle = null,
-        [Description("Maximum object graph depth; 3 also shows the simple values of nested objects")] int maxDepth = 2,
+        [Description("Maximum object graph depth. 3 shows the simple values of nested objects. 2 shows only their type names")] int maxDepth = 3,
         [Description("Optional root property allowlist")] string[]? properties = null,
         [Description("Optional dotted property paths; at most 32 paths and maxDepth segments per path")] string[]? propertyPaths = null,
         CancellationToken cancellationToken = default) =>
@@ -792,7 +793,7 @@ public static class CoreInteractionTools
         [Description("Session ID")] string sessionId,
         [Description("Container locator")] CoreElementLocator? locator = null,
         [Description("Container elementId")] string? elementId = null,
-        [Description("Item text. An exact match comes first, then a match in another letter case. Fails with item_not_found and the item texts.")] string? text = null,
+        [Description("Item text. It matches the whole text of an item, the first text in the item, or its automation name. An exact match comes first, then a match in another letter case. The result has the whole text of the selected item. Fails with item_not_found and the item texts.")] string? text = null,
         [Description("Item index")] int? index = null,
         [Description("Interaction policy override")] InteractionPolicy? interactionPolicy = null,
         CancellationToken cancellationToken = default) =>

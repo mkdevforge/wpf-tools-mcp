@@ -2584,7 +2584,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             cancellationToken,
             focusWindow: false).ConfigureAwait(false);
 
-        var point = GetUiaHitPoint(automation, window, element, GetClickPoint(element), "click_element");
+        var point = await GetUiaHitPointAsync(window, element, GetClickPoint(element), "click_element", cancellationToken).ConfigureAwait(false);
         switch (request.ClickType)
         {
             case ClickType.Single:
@@ -4960,7 +4960,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                         cancellationToken);
                 }
 
-                start = GetUiaHitPoint(automation, window, source, GetDragPoint(source), "drag");
+                start = await GetUiaHitPointAsync(window, source, GetDragPoint(source), "drag", cancellationToken).ConfigureAwait(false);
             }
             else
             {
@@ -5009,7 +5009,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     cancellationToken);
             }
 
-            start = GetUiaHitPoint(automation, window, source, GetDragPoint(source), "drag");
+            start = await GetUiaHitPointAsync(window, source, GetDragPoint(source), "drag", cancellationToken).ConfigureAwait(false);
         }
 
         Point end;
@@ -9198,7 +9198,25 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                         : $"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxWpfNodes}) or narrowing root/query.");
                             responseWpf = responseWpf with { Warnings = nextWarnings };
                         }
-                        trace?.SetSummary($"{responseWpf.BackendUsed} matches={responseWpf.ReturnedMatches} truncated={responseWpf.Truncated}");
+
+                        if (root is null)
+                        {
+                            responseWpf = AddPopupMatches(
+                                responseWpf,
+                                autoWindow,
+                                query,
+                                visibleOnly,
+                                includeOffViewport,
+                                interactiveOnly,
+                                interactiveMode,
+                                maxResults,
+                                maxUiaNodes,
+                                returnFields,
+                                includeElementIds,
+                                cancellationToken);
+                        }
+
+                        trace?.SetSummary($"{responseWpf.BackendUsed} matches={responseWpf.ReturnedMatches} popups={responseWpf.PopupMatches?.Count ?? 0} truncated={responseWpf.Truncated}");
                         return responseWpf;
                     }
 
@@ -9273,6 +9291,73 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         {
             trace?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// The agent searches only the window. Its open menus, drop-down lists, and tooltips have windows of their own,
+    /// so UI Automation searches them.
+    /// </summary>
+    private FindElementsResponse AddPopupMatches(
+        FindElementsResponse response,
+        Window window,
+        FindElementsQuery query,
+        bool visibleOnly,
+        bool includeOffViewport,
+        bool interactiveOnly,
+        InteractiveMode interactiveMode,
+        int maxResults,
+        int maxNodes,
+        FindReturnFields returnFields,
+        bool includeElementIds,
+        CancellationToken cancellationToken)
+    {
+        var popups = GetOpenPopups(window.Properties.NativeWindowHandle.Value);
+        if (popups.Count == 0)
+        {
+            return response;
+        }
+
+        var application = EnsureAttached();
+        var automation = EnsureAutomation();
+        var rawWalker = automation.TreeWalkerFactory.GetRawViewWalker();
+        var results = new List<PopupFindElementsResult>();
+        foreach (var popup in popups)
+        {
+            FindElementsResponse found;
+            try
+            {
+                var popupWindow = FindWindowByHandle(application, automation, popup.Handle);
+                found = FindElementsUia(
+                    popupWindow,
+                    "/Window",
+                    rawWalker,
+                    query,
+                    visibleOnly,
+                    includeOffViewport,
+                    TryGetClientBoundsScreen(popupWindow, out var bounds) ? bounds : null,
+                    interactiveOnly,
+                    interactiveMode,
+                    maxResults,
+                    maxNodes,
+                    returnFields,
+                    includeElementIds,
+                    popup.Handle,
+                    cancellationToken);
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException || IsUiaElementRemoved(ex))
+            {
+                // The popup closed, for example a tooltip.
+                continue;
+            }
+
+            if (found.ReturnedMatches > 0)
+            {
+                var matches = includeElementIds ? found.Matches : StripElementIds(found).Matches;
+                results.Add(new PopupFindElementsResult(popup.Handle, matches, found.Truncated));
+            }
+        }
+
+        return results.Count == 0 ? response : response with { PopupMatches = results };
     }
 
     public async Task<GetPathToElementResponse> GetPathToElementAsync(
@@ -9424,6 +9509,10 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Reads the properties of an element. An application can remove the element while the tool reads it, for
+    /// example when it creates its controls again. With a locator, the tool then finds the new element.
+    /// </summary>
     public async Task<GetElementPropertiesResponse> GetElementPropertiesAsync(
         ElementLocator? locator = null,
         string? elementId = null,
@@ -9436,6 +9525,64 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         int maxCollectionItems = PropertyValueBudget.MaxCollectionItems,
         int maxValueDepth = PropertyValueBudget.MaxValueDepth,
         int maxSerializedValueCharacters = PropertyValueBudget.MaxSerializedValueCharacters)
+    {
+        const int maxAttempts = 3;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await GetElementPropertiesOnceAsync(
+                    locator,
+                    elementId,
+                    windowHandle,
+                    preset,
+                    maxProperties,
+                    cancellationToken,
+                    requireStableElementIdentity,
+                    maxValueLength,
+                    maxCollectionItems,
+                    maxValueDepth,
+                    maxSerializedValueCharacters).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsUiaElementRemoved(ex))
+            {
+                if (locator is null)
+                {
+                    throw new InvalidOperationException(
+                        $"stale_element: removed for '{elementId!.Trim()}'. The application removed the element. Call resolve_element again.",
+                        ex);
+                }
+
+                if (attempt == maxAttempts)
+                {
+                    throw new InvalidOperationException(
+                        $"uia_element_unavailable: The application removed the element {maxAttempts} times while the tool read it. Call get_element_properties again.",
+                        ex);
+                }
+
+                await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>UIA_E_ELEMENTNOTAVAILABLE. Windows describes this code as an error of an event.</summary>
+    private const int UiaElementNotAvailable = unchecked((int)0x80040201);
+
+    private static bool IsUiaElementRemoved(Exception ex) =>
+        ex is FlaUI.Core.Exceptions.ElementNotAvailableException or COMException { HResult: UiaElementNotAvailable };
+
+    private async Task<GetElementPropertiesResponse> GetElementPropertiesOnceAsync(
+        ElementLocator? locator,
+        string? elementId,
+        long? windowHandle,
+        ElementPropertiesPreset preset,
+        int maxProperties,
+        CancellationToken cancellationToken,
+        bool requireStableElementIdentity,
+        int maxValueLength,
+        int maxCollectionItems,
+        int maxValueDepth,
+        int maxSerializedValueCharacters)
     {
         var trace = BeginTraceSpan("get_element_properties");
         try
@@ -11173,14 +11320,14 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
 
             if (matches.Length == 0)
             {
-                throw new InvalidOperationException($"XPath segment not found: '{segment.TypeName}'.");
+                throw new InvalidOperationException($"element_not_found: XPath segment not found: '{segment.TypeName}'. No element of this type is in '{GetXPathLabel(current)}'.");
             }
 
             if (segment.OneBasedIndex is int oneBased)
             {
                 if (oneBased <= 0 || oneBased > matches.Length)
                 {
-                    throw new InvalidOperationException($"XPath index [{oneBased}] is out of range for segment '{segment.TypeName}' (found {matches.Length}).");
+                    throw new InvalidOperationException($"element_not_found: XPath index [{oneBased}] is out of range for segment '{segment.TypeName}' (found {matches.Length}).");
                 }
 
                 current = matches[oneBased - 1];
@@ -11271,6 +11418,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             return null;
         }
 
+        // The index counts the matches in the order of the tree, which is the order of find_elements.
         if (locator.Index is int index)
         {
             if (index < 0)
@@ -11278,14 +11426,13 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 throw new InvalidOperationException("index must be >= 0.");
             }
 
-            var orderedByIdentity = OrderMatchesDeterministic(matches, locator);
-            if (index >= orderedByIdentity.Count)
+            if (index >= matches.Count)
             {
                 throw new InvalidOperationException(
-                    $"Locator matched {orderedByIdentity.Count} elements but index {index} is out of range.");
+                    $"Locator matched {matches.Count} elements but index {index} is out of range.");
             }
 
-            return orderedByIdentity[index];
+            return matches[index];
         }
 
         var ordered = OrderMatchesForAction(matches, locator, actionKind);
@@ -11297,7 +11444,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         if (locator.Strict)
         {
             // The position in the list must be the index that selects the element.
-            throw new UiaLocatorAmbiguousException(OrderMatchesDeterministic(matches, locator));
+            throw new UiaLocatorAmbiguousException(matches);
         }
 
         return ordered[0];
@@ -11308,7 +11455,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         public UiaLocatorAmbiguousException(IReadOnlyList<AutomationElement> candidates)
             : base(
                 $"ambiguous_element: Locator is ambiguous (found {candidates.Count}). Provide 'index' to disambiguate."
-                + BuildAmbiguousCandidatesDetails(candidates, maxCandidates: 5))
+                + BuildAmbiguousCandidatesDetails(candidates, maxCandidates: 10))
         {
             Candidates = candidates.ToArray();
         }
@@ -11316,55 +11463,78 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         public IReadOnlyList<AutomationElement> Candidates { get; }
     }
 
+    /// <summary>The XPath of a choice is a locator for it. The server shows 1024 characters of the message.</summary>
     private static string BuildAmbiguousCandidatesDetails(
         IReadOnlyList<AutomationElement> matches,
         int maxCandidates)
     {
+        const int maxLength = 800;
         if (matches.Count == 0 || maxCandidates <= 0)
         {
             return "";
         }
 
-        var take = Math.Min(maxCandidates, matches.Count);
         var details = new StringBuilder();
         details.AppendLine();
         details.AppendLine("Candidates:");
-
-        for (var index = 0; index < take; index++)
+        var shown = 0;
+        foreach (var element in matches.Take(maxCandidates))
         {
-            var element = matches[index];
-            var bounds = TryGetBounds(element);
-            var boundsText = bounds is null || bounds.Value.Width <= 0 || bounds.Value.Height <= 0
-                ? "bounds=n/a"
-                : $"bounds={bounds.Value.Left},{bounds.Value.Top} {bounds.Value.Width}x{bounds.Value.Height}";
-
-            details.Append($"  [{index}] ");
-            details.Append(GetXPathLabel(element));
-            AppendCandidateIdentity(details, "name", GetName(element));
-            AppendCandidateIdentity(details, "automationId", GetAutomationId(element));
-            details.Append($", {boundsText}");
-
-            var enabled = TryGetBooleanString(() => element.Properties.IsEnabled.Value);
-            var offscreen = TryGetBooleanString(() => element.Properties.IsOffscreen.Value);
-            if (enabled is not null)
+            var line = new StringBuilder($"  [{shown}] ");
+            line.Append(GetXPathLabel(element));
+            AppendCandidateIdentity(line, "name", GetName(element));
+            AppendCandidateIdentity(line, "automationId", GetAutomationId(element));
+            if (TryGetBooleanString(() => element.Properties.IsOffscreen.Value) == "true")
             {
-                details.Append($", enabled={enabled}");
+                line.Append(", offscreen");
             }
 
-            if (offscreen is not null)
+            if (TryGetBooleanString(() => element.Properties.IsEnabled.Value) == "false")
             {
-                details.Append($", offscreen={offscreen}");
+                line.Append(", disabled");
             }
 
-            details.AppendLine();
+            if (TryComputeXPathInTopWindow(element) is { } xpath)
+            {
+                line.Append(", ").Append(xpath);
+            }
+
+            if (shown > 0 && details.Length + line.Length > maxLength)
+            {
+                break;
+            }
+
+            details.Append(line).AppendLine();
+            shown++;
         }
 
-        if (matches.Count > take)
+        if (matches.Count > shown)
         {
-            details.AppendLine($"  ... and {matches.Count - take} more");
+            details.AppendLine($"  ... and {matches.Count - shown} more");
         }
 
         return details.ToString().TrimEnd();
+    }
+
+    /// <summary>The XPath from the top-level window of the element, or null if the element is gone.</summary>
+    private static string? TryComputeXPathInTopWindow(AutomationElement element)
+    {
+        try
+        {
+            var walker = element.Automation.TreeWalkerFactory.GetRawViewWalker();
+            var desktop = element.Automation.GetDesktop();
+            var top = element;
+            for (var parent = walker.GetParent(top); parent is not null && !AreSameElement(parent, desktop); parent = walker.GetParent(top))
+            {
+                top = parent;
+            }
+
+            return ToUiaXPath(ComputeXPath(top.AsWindow(), element, walker));
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException || IsUiaElementRemoved(ex))
+        {
+            return null;
+        }
     }
 
     private static void AppendCandidateIdentity(StringBuilder details, string name, string? value)
@@ -11386,11 +11556,6 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             return null;
         }
     }
-
-    private static IReadOnlyList<AutomationElement> OrderMatchesDeterministic(
-        IReadOnlyList<AutomationElement> matches,
-        ElementLocator locator) =>
-        OrderMatches(matches, locator, actionKind: null);
 
     private static IReadOnlyList<AutomationElement> OrderMatchesForAction(
         IReadOnlyList<AutomationElement> matches,

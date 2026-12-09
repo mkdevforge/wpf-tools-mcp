@@ -393,7 +393,7 @@ public sealed class ToolProfileTests
         Assert.That(GetInputPropertyNames(tools["take_screenshot"]), Is.EqualTo(
             new[] { "elementId", "includeImage", "includeViewport", "locator", "outputPath", "sessionId", "windowHandle" }));
         Assert.That(GetInputPropertyNames(tools["take_screenshot_sequence"]), Is.EqualTo(
-            new[] { "elementId", "frameCount", "intervalMs", "locator", "outputDirectory", "sessionId", "windowHandle" }));
+            new[] { "elementId", "frameCount", "includeImage", "intervalMs", "locator", "outputDirectory", "sessionId", "windowHandle" }));
         Assert.That(GetInputPropertyNames(tools["get_visual_tree"]), Is.EqualTo(
             new[] { "depth", "maxNodes", "outline", "root", "sessionId", "visibleOnly", "windowHandle" }));
         Assert.That(GetInputPropertyNames(tools["find_elements"]), Is.EqualTo(
@@ -563,6 +563,7 @@ public sealed class ToolProfileTests
             {
                 "elementId",
                 "frameCount",
+                "includeImage",
                 "intervalMs",
                 "locator",
                 "outputDirectory",
@@ -576,6 +577,7 @@ public sealed class ToolProfileTests
                 "clip",
                 "elementId",
                 "frameCount",
+                "includeImage",
                 "intervalMs",
                 "locator",
                 "outputDirectory",
@@ -1805,9 +1807,11 @@ public sealed class ToolProfileTests
             return [];
         }
 
+        // Each tool has callDurationMs. A test of its own checks it.
         return properties
             .EnumerateObject()
             .Select(property => property.Name)
+            .Where(name => name != "callDurationMs")
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
     }

@@ -497,15 +497,31 @@ internal static partial class McpToolErrorFilter
                 text);
         }
 
-        if (error.Cause is not { } cause || RepeatsDetail(error, cause))
+        if (error.Cause is not { } cause)
         {
             return text;
         }
 
-        var causeSummary = cause.Type;
-        if (!string.IsNullOrWhiteSpace(cause.Message))
+        var message = StripCodes(cause.Message);
+        if (string.IsNullOrWhiteSpace(cause.Details) && message is not null)
         {
-            causeSummary += $": {cause.Message}";
+            if (error.Detail.Contains(message, StringComparison.Ordinal))
+            {
+                return text;
+            }
+
+            // The detail is the message, cut at its limit.
+            if (error.Detail.Length >= MaxDetailLength && message.StartsWith(error.Detail, StringComparison.Ordinal))
+            {
+                return Bound($"{error.Code}: {message}", MaxCompatibilityTextLength, text);
+            }
+        }
+
+        // The type of a usual exception tells nothing that the message does not.
+        var causeSummary = UsualExceptionTypes.Contains(cause.Type) ? "" : cause.Type;
+        if (message is not null)
+        {
+            causeSummary += causeSummary.Length == 0 ? message : $": {message}";
         }
         else if (!string.IsNullOrWhiteSpace(cause.MessageUnavailableReason))
         {
@@ -517,27 +533,53 @@ internal static partial class McpToolErrorFilter
             causeSummary += $" Details: {cause.Details}";
         }
 
+        causeSummary = causeSummary.Trim();
+        if (causeSummary.Length == 0)
+        {
+            return text;
+        }
+
         return Bound(
             $"{text} Cause: {causeSummary}",
             MaxCompatibilityTextLength,
             text);
     }
 
+    /// <summary>The XPath tells the choices apart better than the bounds, and it is a locator.</summary>
     private static string FormatElementCandidate(ToolErrorCandidate candidate)
     {
         var label = string.IsNullOrEmpty(candidate.AutomationId) ? candidate.Name : candidate.AutomationId;
         return $"[{candidate.Index}] {candidate.ElementType}"
             + (string.IsNullOrEmpty(label) ? "" : $" (\"{BoundOptional(label, 40)}\")")
             + (candidate.ElementId is null ? "" : $" {candidate.ElementId}")
-            + (candidate.Bounds is { } bounds ? $" at {bounds.X},{bounds.Y} {bounds.Width}x{bounds.Height}" : "");
+            + (candidate.XPath is null ? "" : $" {candidate.XPath}");
     }
 
-    /// <summary>The detail of many errors is the message of the cause without its code.</summary>
-    private static bool RepeatsDetail(ToolErrorInfo error, DiagnosticCauseInfo cause) =>
-        string.IsNullOrWhiteSpace(cause.Details) &&
-        cause.Message is { } message &&
-        (error.Detail.EndsWith(message, StringComparison.Ordinal) ||
-         message.StartsWith($"{error.Code}:", StringComparison.Ordinal) && message[(error.Code.Length + 1)..].Trim() == error.Detail);
+    private static readonly HashSet<string> UsualExceptionTypes = new(StringComparer.Ordinal)
+    {
+        typeof(InvalidOperationException).FullName!,
+        typeof(ArgumentException).FullName!,
+        typeof(AgentRemoteException).FullName!
+    };
+
+    /// <summary>
+    /// Removes the codes at the start of a message, such as "wpf_resolve:ambiguous:". The detail of many errors is
+    /// the message of the cause without its code.
+    /// </summary>
+    private static string? StripCodes(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return null;
+        }
+
+        var match = LeadingCodes().Match(message);
+        var text = message[match.Length..].Trim();
+        return text.Length == 0 ? null : text;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*([a-z][a-z0-9_]*:)+(?=\s)")]
+    private static partial System.Text.RegularExpressions.Regex LeadingCodes();
 
     private static ToolErrorContext? CreateRequestContext(IDictionary<string, JsonElement>? arguments)
     {

@@ -838,7 +838,12 @@ public sealed record MouseClickResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null);
 
 /// <summary>An open menu, drop-down list, or tooltip. Bounds are screen pixels.</summary>
-public sealed record PopupInfo(long Handle, Rect Bounds);
+public sealed record PopupInfo(long Handle, Rect Bounds)
+{
+    /// <summary>The texts in the popup, one per line, such as the text of a tooltip. Only hover sets it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Text { get; init; }
+}
 
 public sealed record PointerRequest(
     ElementLocator? Locator = null,
@@ -1107,7 +1112,10 @@ public enum WaitConditionKind
     DependencyPropertyValue,
     DataContextValue,
     WindowOpen,
-    WindowClosed
+    WindowClosed,
+
+    /// <summary>No element that matches is visible. An element that does not exist is not visible.</summary>
+    Hidden
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -1325,7 +1333,17 @@ public sealed record FindElementsResponse(
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BackendFallbackInfo? Fallback { get; init; }
+
+    /// <summary>
+    /// Matches in the open menus, drop-down lists, and tooltips of the window, which have windows of their own.
+    /// Only for backend Auto without a root, when the WPF agent searched the window.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PopupFindElementsResult>? PopupMatches { get; init; }
 }
+
+/// <summary>UI Automation finds these elements. The XPaths start at the popup window.</summary>
+public sealed record PopupFindElementsResult(long WindowHandle, IReadOnlyList<ElementRef> Matches, bool Truncated);
 
 public sealed record GetPathToElementResponse(
     InspectionBackend BackendUsed,
@@ -1402,7 +1420,15 @@ public sealed record BringIntoViewWpfResponse(
 public sealed record GetWpfHitPointRequest(
     long WindowHandle,
     string? XPath = null,
-    [property: JsonPropertyName("elementId")] string? ElementId = null);
+    [property: JsonPropertyName("elementId")] string? ElementId = null)
+{
+    /// <summary>
+    /// A UI Automation element in place of a WPF element. The agent looks for its automation peer at points in
+    /// its bounds, and fails with wpf_hit_point_unmatched if it finds none.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public UiaMappingSource? Uia { get; init; }
+}
 
 public sealed record GetWpfHitPointResponse(int X, int Y, long WindowHandle)
 {

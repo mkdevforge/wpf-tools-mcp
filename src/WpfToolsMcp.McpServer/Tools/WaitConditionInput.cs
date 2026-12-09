@@ -15,6 +15,7 @@ namespace WpfToolsMcp.McpServer.Tools;
 [JsonDerivedType(typeof(DataContextValueWaitConditionInput), nameof(WaitConditionKind.DataContextValue))]
 [JsonDerivedType(typeof(WindowOpenWaitConditionInput), nameof(WaitConditionKind.WindowOpen))]
 [JsonDerivedType(typeof(WindowClosedWaitConditionInput), nameof(WaitConditionKind.WindowClosed))]
+[JsonDerivedType(typeof(HiddenWaitConditionInput), nameof(WaitConditionKind.Hidden))]
 public abstract record WaitConditionInput
 {
     internal virtual long? WindowHandle => null;
@@ -33,6 +34,13 @@ public sealed record AttachedWaitConditionInput : WaitConditionInput
 public sealed record VisibleWaitConditionInput : WaitConditionInput
 {
     internal override WaitCondition ToContract() => new(WaitConditionKind.Visible);
+}
+
+/// <summary>No element that matches is visible, for example after a progress indicator closed.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record HiddenWaitConditionInput : WaitConditionInput
+{
+    internal override WaitCondition ToContract() => new(WaitConditionKind.Hidden);
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

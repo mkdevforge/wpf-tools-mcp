@@ -1,6 +1,6 @@
-﻿{
+{
   Release: {
     Released: true
   },
-  Error: Tool 'click_element' failed: stale_element: The element handle is no longer valid. Cause: System.InvalidOperationException: stale_element: Unknown elementId '<element>'. Call resolve_element again.
+  Error: Tool 'click_element' failed: stale_element: The element handle is no longer valid. Cause: Unknown elementId '<element>'. Call resolve_element again.
 }

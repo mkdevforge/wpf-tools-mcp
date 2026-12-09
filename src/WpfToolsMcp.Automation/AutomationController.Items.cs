@@ -42,7 +42,6 @@ public sealed partial class AutomationController
         var trace = BeginTraceSpan("list_items");
         try
         {
-            var started = Stopwatch.GetTimestamp();
             timeoutMs = Math.Clamp(timeoutMs, 0, 60_000);
             var automation = EnsureAutomation();
             var controlWalker = automation.TreeWalkerFactory.GetControlViewWalker();
@@ -66,6 +65,8 @@ public sealed partial class AutomationController
                 comboBox!.Expand();
             }
 
+            // The time to find the control in a large window does not count. select_item counts the same way.
+            var started = Stopwatch.GetTimestamp();
             try
             {
                 var items = new List<ListedItem>();
@@ -131,8 +132,6 @@ public sealed partial class AutomationController
     {
         var comboBox = container.AsComboBox();
         var expandCollapse = container.Patterns.ExpandCollapse.PatternOrDefault;
-        var wasExpanded = IsExpanded(expandCollapse);
-        var selected = false;
         try
         {
             comboBox.Expand();
@@ -153,7 +152,6 @@ public sealed partial class AutomationController
                         throw (InvalidOperationException)WrapUiaActionException(ex, "select_item", item);
                     }
 
-                    selected = true;
                     return itemText;
                 }
 
@@ -167,7 +165,8 @@ public sealed partial class AutomationController
         }
         finally
         {
-            if ((selected || !wasExpanded) && IsExpanded(expandCollapse))
+            // Also after an error, as a user who does not find the item closes the list.
+            if (IsExpanded(expandCollapse))
             {
                 TryCollapse(expandCollapse!);
             }

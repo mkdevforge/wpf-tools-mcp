@@ -36,6 +36,7 @@ public sealed class PopupAndPointerTests
         {
             Assert.That(status, Is.EqualTo("inside clicks=0"));
             Assert.That(hover.Popups, Has.Count.EqualTo(1));
+            Assert.That(hover.Popups![0].Text, Is.EqualTo("The tooltip"));
             Assert.That(hover.Effects!.MouseInput, Is.True);
             Assert.That(screenshot.Popups, Has.Count.EqualTo(1));
             Assert.That(screenshot.PopupsCaptured, Is.True);
@@ -94,6 +95,12 @@ public sealed class PopupAndPointerTests
             Assert.That(text, Is.EqualTo("item_not_found: No item has the text \"Four\". Number of items: 3. Items: \"One\", \"Two\", \"Three\"."));
             Assert.That(index, Is.EqualTo("item_not_found: No item has the index 3. Number of items: 3."));
         });
+        await WaitForText("ComboStatus", "One open=False");
+
+        // A user who does not find the item closes the list.
+        _ = await Call<JsonObject>("send_keys", new() { ["locator"] = Id("Combo"), ["sequence"] = new[] { new { key = "F4" } } });
+        await WaitForText("ComboStatus", "One open=True");
+        _ = await CallError("select_item", new() { ["locator"] = Id("Combo"), ["text"] = "Four" });
         await WaitForText("ComboStatus", "One open=False");
 
         var items = await Call<ListItemsResponse>("list_items", new() { ["locator"] = Id("Combo") });
@@ -238,6 +245,80 @@ public sealed class PopupAndPointerTests
                 new Dictionary<string, object?> { ["sessionId"] = session.SessionId, ["interactiveOnly"] = true, ["backend"] = backend });
             Assert.That(found.Matches.Select(match => match.AutomationId), Does.Contain("HoverTarget"), backend);
         }
+    }
+
+    [Test]
+    public async Task An_overlay_that_does_not_take_the_mouse_does_not_cover_an_element()
+    {
+        // The agent finds the point. UI Automation alone sees the overlay at the point.
+        Assert.That(await ReadText("OverlayStatus"), Is.EqualTo("outside"));
+        var properties = await Call<GetElementPropertiesResponse>("get_element_properties", new() { ["locator"] = Id("UnderOverlay") });
+        var resolved = await Call<ResolveElementResponse>("resolve_element", new() { ["locator"] = new { xpath = properties.Element.XPath } });
+        Assert.That(resolved.BackendUsed, Is.EqualTo(InspectionBackend.Uia));
+
+        _ = await Call<PointerResponse>("hover", new() { ["elementId"] = resolved.Element.ElementId });
+        await WaitForText("OverlayStatus", "inside");
+    }
+
+    [Test]
+    public async Task The_index_counts_the_matches_in_the_order_of_find_elements()
+    {
+        var found = await Call<FindElementsResponse>("find_elements", new() { ["query"] = new { automationId = "Pair" }, ["returnFields"] = "Standard" });
+        var second = await Call<ResolveElementResponse>("resolve_element", new() { ["locator"] = new { automationId = "Pair", index = 1 } });
+        var ambiguous = await CallError("hover", new() { ["locator"] = Id("Pair") });
+        Assert.Multiple(() =>
+        {
+            Assert.That(found.Matches, Has.Count.EqualTo(2));
+            Assert.That(found.Matches[1].Bounds!.Y, Is.LessThan(found.Matches[0].Bounds!.Y), "The first in the tree is lower on the screen.");
+            Assert.That(second.Element.XPath, Is.EqualTo(found.Matches[1].XPath));
+            Assert.That(ambiguous, Does.Contain($"[0] TextBlock (\"Pair\") {found.Matches[0].XPath}"));
+            Assert.That(ambiguous, Does.Contain($"[1] TextBlock (\"Pair\") {found.Matches[1].XPath}"));
+        });
+    }
+
+    [Test]
+    public async Task Find_elements_also_lists_the_items_of_an_open_menu()
+    {
+        _ = await Call<ClickElementResponse>("click_element", new() { ["locator"] = Id("ContextButton") });
+        await WaitForText("ContextStatus", "open");
+
+        // The text of the menu item matches too.
+        var found = await Call<FindElementsResponse>("find_elements", new() { ["query"] = new { nameContains = "Context item" } });
+        var item = found.PopupMatches?.SelectMany(popup => popup.Matches).FirstOrDefault(match => match.AutomationId == "ContextItem");
+        Assert.Multiple(() =>
+        {
+            Assert.That(found.BackendUsed, Is.EqualTo(InspectionBackend.Wpf));
+            Assert.That(found.Matches, Is.Empty);
+            Assert.That(found.PopupMatches, Has.Count.EqualTo(1));
+            Assert.That(item?.XPath, Does.StartWith("uia:/Window/"));
+        });
+
+        _ = await Call<ClickElementResponse>("click_element", new() { ["elementId"] = item!.ElementId });
+        await WaitForText("ContextStatus", "clicked");
+    }
+
+    [Test]
+    public async Task Wait_for_hidden_succeeds_when_no_matching_element_is_visible()
+    {
+        var collapsed = await Call<WaitForResponse>("wait_for", new() { ["locator"] = Id("HiddenButton"), ["condition"] = new { kind = "Hidden" } });
+        var missing = await Call<WaitForResponse>("wait_for", new() { ["locator"] = Id("NoSuchElement"), ["condition"] = new { kind = "Hidden" } });
+        var visible = await Call<WaitForResponse>("wait_for", new() { ["locator"] = Id("HoverTarget"), ["condition"] = new { kind = "Hidden" }, ["timeoutMs"] = 300 });
+
+        _ = await Call<ClickElementResponse>("click_element", new() { ["locator"] = Id("ContextButton") });
+        await WaitForText("ContextStatus", "open");
+        var open = await Call<WaitForResponse>("wait_for", new() { ["locator"] = Id("ContextItem"), ["condition"] = new { kind = "Hidden" }, ["timeoutMs"] = 300 });
+        _ = await Call<JsonObject>("send_keys", new() { ["sequence"] = new[] { new { key = "Escape" } } });
+        var closed = await Call<WaitForResponse>("wait_for", new() { ["locator"] = Id("ContextItem"), ["condition"] = new { kind = "Hidden" }, ["timeoutMs"] = 3000 });
+        Assert.Multiple(() =>
+        {
+            Assert.That(collapsed.Succeeded, Is.True);
+            Assert.That(missing.Succeeded, Is.True);
+            Assert.That(visible.Succeeded, Is.False);
+            Assert.That(visible.FailureReason, Is.EqualTo("visible"));
+            Assert.That(visible.LastObservation?.AutomationId, Is.EqualTo("HoverTarget"));
+            Assert.That(open.Succeeded, Is.False);
+            Assert.That(closed.Succeeded, Is.True);
+        });
     }
 
     private static object Id(string automationId) => new { automationId };

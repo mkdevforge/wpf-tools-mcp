@@ -37,6 +37,7 @@ public static class AgentProtocolCapabilities
     public const string MapUiaToWpf = "wpf/map_uia_to_wpf:v1";
     public const string KeyboardNavigationStep = "wpf/keyboard_navigation_step:v1";
     public const string GetHitPoint = "wpf/get_hit_point:v1";
+    public const string GetHitPointForUia = "wpf/get_hit_point:uia-v1";
 
     public static IReadOnlyList<string> Current { get; } = Array.AsReadOnly<string>(
     [
@@ -56,6 +57,7 @@ public static class AgentProtocolCapabilities
         InspectionResponseMetadata,
         MapUiaToWpf,
         KeyboardNavigationStep,
-        GetHitPoint
+        GetHitPoint,
+        GetHitPointForUia
     ]);
 }

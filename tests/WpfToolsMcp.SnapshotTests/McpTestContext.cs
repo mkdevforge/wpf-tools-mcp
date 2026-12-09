@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -164,10 +165,16 @@ internal sealed class McpTestContext : IAsyncDisposable
         }
     }
 
+    /// <summary>The duration of a call differs in each run, so snapshots do not have it.</summary>
     private static string ExtractJson(CallToolResult result)
     {
         if (result.StructuredContent is { } structuredContent)
         {
+            if (JsonNode.Parse(structuredContent.GetRawText()) is JsonObject json && json.Remove("callDurationMs"))
+            {
+                return json.ToJsonString();
+            }
+
             return structuredContent.GetRawText();
         }
 

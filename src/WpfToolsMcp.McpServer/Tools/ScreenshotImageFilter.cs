@@ -10,38 +10,85 @@ using WpfToolsMcp.Automation;
 namespace WpfToolsMcp.McpServer.Tools;
 
 /// <summary>
-/// Adds the picture to the result of take_screenshot when the client asks for it with includeImage, so
-/// that an agent sees it without access to the file. The file keeps the full size.
+/// Adds the picture to the result of take_screenshot or take_screenshot_sequence when the client asks for it
+/// with includeImage, so that an agent sees it without access to the file. The file keeps the full size.
 /// </summary>
 internal static class ScreenshotImageFilter
 {
     public const string ArgumentName = "includeImage";
 
+    public const string SequenceDescription =
+        "Also return the frames, so that you see them without the files. A long sequence returns 12 frames at equal steps, each at most 640 pixels wide or high";
+
     /// <summary>Clients scale larger pictures down themselves, and each pixel costs the agent context.</summary>
     private const int MaxEdge = 1280;
+
+    private const int MaxSequenceEdge = 640;
+
+    private const int MaxSequenceFrames = 12;
 
     public static McpRequestFilter<CallToolRequestParams, CallToolResult> CreateCallToolFilter() =>
         next => async (context, cancellationToken) =>
         {
             var result = await next(context, cancellationToken).ConfigureAwait(false);
-            if (context.Params is { Name: "take_screenshot", Arguments: { } arguments } &&
-                arguments.TryGetValue(ArgumentName, out var include) && include.ValueKind == JsonValueKind.True &&
-                result.IsError is not true &&
-                result.StructuredContent is { ValueKind: JsonValueKind.Object } content &&
-                content.TryGetProperty("path", out var path))
+            if (context.Params is not { Arguments: { } arguments } call ||
+                !arguments.TryGetValue(ArgumentName, out var include) || include.ValueKind != JsonValueKind.True ||
+                result.IsError is true ||
+                result.StructuredContent is not { ValueKind: JsonValueKind.Object } content)
+            {
+                return result;
+            }
+
+            if (call.Name == "take_screenshot" && content.TryGetProperty("path", out var path))
             {
                 result.Content = [.. result.Content, CreateContent(ClientPathMap.Current.ToServer(path.GetString()!))];
+            }
+            else if (call.Name == "take_screenshot_sequence" && content.TryGetProperty("manifestPath", out var manifest))
+            {
+                result.Content = [.. result.Content, .. CreateSequenceContent(ClientPathMap.Current.ToServer(manifest.GetString()!))];
             }
 
             return result;
         };
 
+    /// <summary>Returns a label and a picture for each frame, or a text that says why they are missing.</summary>
+    internal static IEnumerable<ContentBlock> CreateSequenceContent(string manifestPath)
+    {
+        List<(int Index, long ElapsedMs, string Path)> frames;
+        try
+        {
+            using var manifest = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
+            frames = manifest.RootElement.GetProperty("frames").EnumerateArray()
+                .Select(frame => (
+                    frame.GetProperty("index").GetInt32(),
+                    frame.GetProperty("elapsedMs").GetInt64(),
+                    frame.GetProperty("path").GetString()!))
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return [new TextContentBlock { Text = $"The result does not contain the frames, because the server could not read the manifest: {ex.Message}" }];
+        }
+
+        var shown = frames.Count <= MaxSequenceFrames
+            ? frames
+            : Enumerable.Range(0, MaxSequenceFrames)
+                .Select(i => frames[(int)Math.Round(i * (frames.Count - 1) / (double)(MaxSequenceFrames - 1))])
+                .ToList();
+        return shown.SelectMany(frame => new[]
+        {
+            new TextContentBlock { Text = $"Frame {frame.Index}, {frame.ElapsedMs} ms:" },
+            // The manifest has the paths of the client.
+            CreateContent(ClientPathMap.Current.ToServer(frame.Path), MaxSequenceEdge)
+        });
+    }
+
     /// <summary>Returns the picture, or a text that says why it is missing.</summary>
-    internal static ContentBlock CreateContent(string path)
+    internal static ContentBlock CreateContent(string path, int maxEdge = MaxEdge)
     {
         try
         {
-            return CreateImage(path);
+            return CreateImage(path, maxEdge);
         }
         // GDI+ reports a file that is not a picture as OutOfMemoryException.
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException or ArgumentException or OutOfMemoryException)
@@ -50,10 +97,10 @@ internal static class ScreenshotImageFilter
         }
     }
 
-    internal static ImageContentBlock CreateImage(string path)
+    internal static ImageContentBlock CreateImage(string path, int maxEdge = MaxEdge)
     {
         using var original = Image.FromFile(path);
-        var scale = Math.Min(1, (double)MaxEdge / Math.Max(original.Width, original.Height));
+        var scale = Math.Min(1, (double)maxEdge / Math.Max(original.Width, original.Height));
         using var scaled = new Bitmap(Math.Max(1, (int)(original.Width * scale)), Math.Max(1, (int)(original.Height * scale)));
         using (var graphics = Graphics.FromImage(scaled))
         {

@@ -27,13 +27,20 @@ $running | ForEach-Object { $_.WaitForExit(10000) | Out-Null }
 if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 'Removed the MCP server and its scheduled task.'
 
-Get-SmbShare -Name 'wpf-qa' -ErrorAction SilentlyContinue | Remove-SmbShare -Force
-foreach ($rule in 'WpfToolsMcp-Server-In-TCP', 'WpfToolsMcp-SMB-In-TCP') {
-    Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+# A Hyper-V VM has no share and no firewall rules.
+$removed = @()
+if (Get-SmbShare -Name 'wpf-qa' -ErrorAction SilentlyContinue) {
+    Remove-SmbShare -Name 'wpf-qa' -Force
+    $removed += 'the network share'
 }
+$rules = @(Get-NetFirewallRule -Name 'WpfToolsMcp-Server-In-TCP', 'WpfToolsMcp-SMB-In-TCP' -ErrorAction SilentlyContinue)
+if ($rules.Count -gt 0) {
+    $rules | Remove-NetFirewallRule
+    $removed += 'the firewall rules of the server'
+}
+if ($removed.Count -gt 0) { "Removed $($removed -join ' and ')." }
 # Windows 10 and 11 notify by default.
 Set-NetFirewallProfile -All -NotifyOnListen True
-'Removed the network share and the firewall rules of the server.'
 
 $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 $userName = [Security.Principal.WindowsIdentity]::GetCurrent().Name.Split('\', 2)[1]

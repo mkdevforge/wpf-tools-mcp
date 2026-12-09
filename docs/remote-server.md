@@ -32,6 +32,8 @@ survive a restart of the server. Then use `attach_to_app`.
 One client at a time can use the desktop. Other clients get the error `vm_busy`
 until the first client disconnects, calls `vm_lease` with `release`, or makes no
 call for 5 minutes. `get_server_environment` and `list_sessions` always work.
+`vmLease` in `get_server_environment` has `held: false` when no client uses the
+desktop.
 
 Example client configuration for Claude Code:
 

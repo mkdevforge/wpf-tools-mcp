@@ -7,6 +7,50 @@ affect packaging, CI, licensing, or compatibility.
 
 ## [Unreleased]
 
+## [0.1.0-preview.32] - 2026-12-09
+
+- Fixed a false `mouse_target_occluded` error. UI Automation finds the element at
+  a point by the bounds of the elements, so an empty overlay that does not take
+  the mouse covered the target. In a WPF window with a connected agent, the mouse
+  tools now use WPF hit testing, also for an element from UI Automation. The point
+  is then also inside the shape for an `elementId` of UI Automation.
+- **Changed:** `locator.index` counts the matches in the order of the tree, which
+  is the order of `find_elements`. Before, it counted them by their place on the
+  screen, so `index` could select another element than `find_elements` showed.
+- Errors for an ambiguous locator list up to 10 choices with their XPaths instead
+  of their bounds, in the order that `index` counts.
+- `find_elements` with backend `Auto` and no `root` lists the matches in open
+  menus, drop-down lists, and tooltips in `popupMatches` when the WPF agent
+  searched the window. The result of `hover`
+  has the text of each open popup, such as the text of a tooltip.
+- Fixed `list_items`, which returned no items with `truncatedReason: timeoutMs`
+  when the search for the control took most of the time.
+- `select_item` closes the drop-down list also after an error. The description
+  explains which texts of an item match.
+- `get_element_properties` with a locator handles an element that the
+  application creates again. Of two UI Automation elements that match equally
+  well, it takes the one with bounds, not a removed one. If UI Automation removes
+  the element during the read, the tool finds it again. Before, it failed with a
+  raw `COMException`.
+- Added the `wait_for` condition `Hidden`. It waits until no element that matches
+  is visible, for example until a progress indicator closes.
+- The result of each tool has `callDurationMs`, the time in which the server ran
+  the call.
+- `take_screenshot_sequence` accepts `includeImage`. It returns at most 12 frames.
+- **Changed:** Screenshot correlation draws the candidates on the picture only
+  with `annotate: true`.
+- `get_data_context` uses `maxDepth: 3` by default in summary mode, so nested
+  objects show their simple values.
+- `trace_keyboard_navigation` with `outline` leaves out `steps` and uses the names
+  of UI Automation. Outlines write an automation ID as `id=Save`.
+- `find_elements` with a `root` that does not exist fails with
+  `element_not_found`. A WPF `className` without a namespace matches the type.
+- Error texts no longer repeat the message of the cause, and they leave out the
+  name of a usual exception type.
+- `get_server_environment` reports `vmLease` with `held: false` when no client
+  uses the VM. `vm remove` on a Hyper-V VM no longer reports a network share and
+  firewall rules that the VM does not have.
+
 ## [0.1.0-preview.31] - 2026-12-09
 
 - Fixed `select_item` on a combo box: it reported success for an item that does
@@ -389,7 +433,8 @@ affect packaging, CI, licensing, or compatibility.
 - Restored snapshot tests in CI and fixed package publication to select each
   `.nupkg` file explicitly.
 
-[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.31...HEAD
+[Unreleased]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.32...HEAD
+[0.1.0-preview.32]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.31...v0.1.0-preview.32
 [0.1.0-preview.31]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.30...v0.1.0-preview.31
 [0.1.0-preview.30]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.29...v0.1.0-preview.30
 [0.1.0-preview.29]: https://github.com/mkdevforge/wpf-tools-mcp/compare/v0.1.0-preview.28...v0.1.0-preview.29

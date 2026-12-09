@@ -133,6 +133,8 @@ static IMcpServerBuilder AddMcpServer(IServiceCollection services, ToolProfile p
             filters.AddListToolsFilter(WaitToolSchema.CreateListToolsFilter());
             filters.AddListToolsFilter(DiagnosticSnapshotToolSchema.CreateListToolsFilter());
             filters.AddListToolsFilter(RealizeItemToolSchema.CreateListToolsFilter());
+            filters.AddListToolsFilter(ToolDurationFilter.CreateListToolsFilter());
+            filters.AddCallToolFilter(ToolDurationFilter.CreateCallToolFilter());
             filters.AddCallToolFilter(McpToolErrorFilter.CreateCallToolFilter());
             filters.AddCallToolFilter(UnknownArgumentFilter.CreateCallToolFilter());
             filters.AddCallToolFilter(ScreenshotImageFilter.CreateCallToolFilter());

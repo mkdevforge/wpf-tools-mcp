@@ -93,9 +93,12 @@ public sealed class VmLeaseTests
 
             var environment = await second.CallToolAsync<GetServerEnvironmentResponse>("get_server_environment", cancellationToken: cts.Token);
             Assert.That(environment.VmLease, Is.Not.Null);
+            Assert.That(environment.VmLease!.Held, Is.True);
             Assert.That(environment.VmLease!.HeldByYou, Is.False);
 
             await first.CallToolAsync<VmLeaseResponse>("vm_lease", new Dictionary<string, object?> { ["action"] = "release" }, cts.Token);
+            environment = await second.CallToolAsync<GetServerEnvironmentResponse>("get_server_environment", cancellationToken: cts.Token);
+            Assert.That(environment.VmLease, Is.EqualTo(VmLeaseInfo.Free));
             Assert.That(await GetErrorCodeAsync(second, cts.Token), Is.EqualTo("stale_session"));
             Assert.That(await GetErrorCodeAsync(first, cts.Token), Is.EqualTo("vm_busy"));
 

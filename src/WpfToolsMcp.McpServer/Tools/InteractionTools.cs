@@ -333,7 +333,7 @@ public static class InteractionTools
         [Description("Session ID")] string sessionId,
         [Description("Element locator")] ElementLocator? locator = null,
         [Description("Element ID (from resolve_element / find_elements)")] string? elementId = null,
-        [Description("Item text. An exact match comes first, then a match in another letter case. Fails with item_not_found and the item texts.")] string? text = null,
+        [Description("Item text. It matches the whole text of an item, the first text in the item, or its automation name. An exact match comes first, then a match in another letter case. The result has the whole text of the selected item. Fails with item_not_found and the item texts.")] string? text = null,
         [Description("Item index to select (0-based)")] int? index = null,
         [Description("Optional item locator (select a specific item element)")] ElementLocator? itemLocator = null,
         [Description("Optional item elementId (select a specific item element)")] string? itemElementId = null,

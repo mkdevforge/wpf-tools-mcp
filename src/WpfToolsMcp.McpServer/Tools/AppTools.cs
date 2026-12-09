@@ -209,7 +209,7 @@ public static class AppTools
         [Description("Optional annotation label")] string? annotationLabel = null,
         [Description("Include base64 payload in response (defaults to false)")] bool returnBase64 = false,
         [Description("Include the window's client, outer, DPI, monitor, and state conditions in the response")] bool includeViewport = false,
-        [Description("Optionally correlate a capture-local point or region with bounded WPF/UIA candidates and annotations")] ScreenshotCorrelationOptions? correlation = null,
+        [Description("Optionally correlate a capture-local point or region with bounded WPF/UIA candidates. Set annotate to draw them on the picture")] ScreenshotCorrelationOptions? correlation = null,
         [Description("Also return the picture (at most 1280 pixels wide or high), so that you see it without the file")] bool includeImage = false,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
@@ -258,6 +258,7 @@ public static class AppTools
         [Description("Capture area: client | window")] string? area = null,
         [Description("When capturing an element, clip to area: none | intersect")] string? clip = null,
         [Description("Optional parent directory for the generated sequence directory")] string? outputDirectory = null,
+        [Description(ScreenshotImageFilter.SequenceDescription)] bool includeImage = false,
         CancellationToken cancellationToken = default) =>
         McpToolErrors.RunAsync(() =>
         {
