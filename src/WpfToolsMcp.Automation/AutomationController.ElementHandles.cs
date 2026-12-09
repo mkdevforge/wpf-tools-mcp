@@ -1038,8 +1038,15 @@ public sealed partial class AutomationController
             {
                 return ResolveUiaElementByWpfHandleForProperties(window, controlWalker, rawWalker, target.ElementId, target.Handle);
             }
-            catch (InvalidOperationException ex) when (ex.Message.StartsWith("stale_element:", StringComparison.Ordinal))
+            catch (InvalidOperationException ex) when (
+                ex.Message.StartsWith("stale_element:", StringComparison.Ordinal) ||
+                ex.Message.StartsWith("uia_element_unavailable:", StringComparison.Ordinal))
             {
+                if (attempt == maxAttempts && ex.Message.StartsWith("uia_element_unavailable:", StringComparison.Ordinal))
+                {
+                    throw;
+                }
+
                 if (attempt == maxAttempts)
                 {
                     throw new InvalidOperationException(
@@ -1090,7 +1097,7 @@ public sealed partial class AutomationController
     {
         var ranked = new List<(AutomationElement Element, string XPath, int Score)>();
 
-        foreach (var candidate in EnumerateSelfAndDescendantsDepthFirst(window, controlWalker))
+        foreach (var candidate in EnumerateCandidatesForWpfHandle(window, controlWalker, handle))
         {
             try
             {
@@ -1135,16 +1142,27 @@ public sealed partial class AutomationController
             throw new InvalidOperationException($"stale_element: not_found for '{elementId}'. Call resolve_element again.");
         }
 
+        // UI Automation can keep the element of a control that the application removed, or of an item container
+        // that it uses again. That element has no bounds. A WPF element with bounds is never such an element.
+        var wpfHasBounds = handle.Bounds is { } wpfBounds && HasUsableBounds(wpfBounds);
         var ordered = ranked
-            .OrderByDescending(c => c.Score)
-            // UI Automation can keep the element of a control that the application removed. It has no bounds.
+            .OrderBy(c => wpfHasBounds && !HasLiveBounds(c.Element) ? 1 : 0)
+            .ThenByDescending(c => c.Score)
             .ThenBy(c => HasLiveBounds(c.Element) ? 0 : 1)
             .ThenBy(c => GetXPathDepth(c.XPath))
             .ThenBy(c => c.XPath, StringComparer.Ordinal)
             .ToArray();
 
+        if (wpfHasBounds && !HasLiveBounds(ordered[0].Element))
+        {
+            throw new InvalidOperationException(
+                $"uia_element_unavailable: UI Automation has only a removed copy of the WPF element {handle.Type} \"{handle.AutomationId ?? handle.Name}\", without bounds. "
+                + "The application can create its elements again. Call the tool again, or use a WPF tool such as get_computed_properties.");
+        }
+
         var bestScore = ordered[0].Score;
-        var ties = ordered.TakeWhile(c => c.Score == bestScore).ToArray();
+        var bestIsLive = HasLiveBounds(ordered[0].Element);
+        var ties = ordered.TakeWhile(c => c.Score == bestScore && HasLiveBounds(c.Element) == bestIsLive).ToArray();
         if (ties.Length > 1)
         {
             if (!allowAmbiguous)
@@ -1189,6 +1207,27 @@ public sealed partial class AutomationController
         }
 
         return new WpfUiaResolution(ordered[0].Element, ordered[0].XPath, UiaMapping: null);
+    }
+
+    /// <summary>
+    /// Only an element with the automation ID of the handle can match it. UI Automation then searches in the process
+    /// of the application, in one call, which is much faster than a walk of a large window. The search uses the
+    /// same elements as the control view.
+    /// </summary>
+    private static IEnumerable<AutomationElement> EnumerateCandidatesForWpfHandle(
+        Window window,
+        ITreeWalker controlWalker,
+        ElementHandle handle)
+    {
+        if (string.IsNullOrWhiteSpace(handle.AutomationId))
+        {
+            return EnumerateSelfAndDescendantsDepthFirst(window, controlWalker);
+        }
+
+        var automation = window.Automation;
+        var condition = automation.ConditionFactory.ByAutomationId(handle.AutomationId)
+            .And(new FlaUI.Core.Conditions.PropertyCondition(automation.PropertyLibrary.Element.IsControlElement, true));
+        return window.FindAll(FlaUI.Core.Definitions.TreeScope.Subtree, condition);
     }
 
     private static int ScoreUiaCandidateForWpfHandle(AutomationElement element, ElementHandle handle)

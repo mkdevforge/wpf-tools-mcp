@@ -992,6 +992,10 @@ internal static partial class WpfVisualTreeInspector
         }
     }
 
+    /// <summary>
+    /// The screen bounds of the element, in pixels, with its transforms. A shape uses the bounds of what it draws:
+    /// a Path on a Canvas often has a layout box that starts at the corner of the Canvas, far from its figure.
+    /// </summary>
     private static ContractRect? GetBoundsWpf(DependencyObject element)
     {
         try
@@ -1001,38 +1005,29 @@ internal static partial class WpfVisualTreeInspector
                 return null;
             }
 
-            var point = ue.PointToScreen(new Point(0, 0));
-            var size = ue.RenderSize;
-            var widthDip = size.Width;
-            var heightDip = size.Height;
-
-            // Fall back to ActualWidth/ActualHeight when available.
+            var local = new System.Windows.Rect(ue.RenderSize);
             if (element is FrameworkElement fe && fe.ActualWidth > 0 && fe.ActualHeight > 0)
             {
-                widthDip = fe.ActualWidth;
-                heightDip = fe.ActualHeight;
+                local = new System.Windows.Rect(0, 0, fe.ActualWidth, fe.ActualHeight);
             }
 
-            var dpiScaleX = 1d;
-            var dpiScaleY = 1d;
-            try
+            if (element is System.Windows.Shapes.Shape shape &&
+                VisualTreeHelper.GetContentBounds(shape) is { IsEmpty: false, Width: > 0, Height: > 0 } drawn)
             {
-                var dpi = VisualTreeHelper.GetDpi(ue);
-                dpiScaleX = dpi.DpiScaleX;
-                dpiScaleY = dpi.DpiScaleY;
-            }
-            catch
-            {
+                local = drawn;
             }
 
-            var width = widthDip * dpiScaleX;
-            var height = heightDip * dpiScaleY;
-
+            // PointToScreen gives device pixels and applies the transforms of the element and its ancestors.
+            var corners = new[] { local.TopLeft, local.TopRight, local.BottomLeft, local.BottomRight }
+                .Select(ue.PointToScreen)
+                .ToArray();
+            var left = corners.Min(corner => corner.X);
+            var top = corners.Min(corner => corner.Y);
             return new ContractRect(
-                X: (int)Math.Round(point.X),
-                Y: (int)Math.Round(point.Y),
-                Width: (int)Math.Round(width),
-                Height: (int)Math.Round(height));
+                X: (int)Math.Round(left),
+                Y: (int)Math.Round(top),
+                Width: (int)Math.Round(corners.Max(corner => corner.X) - left),
+                Height: (int)Math.Round(corners.Max(corner => corner.Y) - top));
         }
         catch
         {

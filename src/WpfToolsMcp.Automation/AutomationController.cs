@@ -969,14 +969,17 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 ? GetAutoBackendRoute(window, request.Locator)
                 : AutoBackendRoute.ProbeWpfThenUia;
 
+            // The WPF agent finds an element in milliseconds, UI Automation in a large window in seconds. Without
+            // autoInject, an agent that is already in the application is used, but not injected.
             if (requestedBackend == InspectionBackend.Auto &&
-                autoInject &&
                 !hasElementId &&
                 request.Locator is not null &&
                 autoBackendRoute != AutoBackendRoute.Uia)
             {
                 var attemptSequence = GetAutoAgentAttemptSequence();
-                var autoClient = await EnsureAgentConnectedForAutoAsync(cancellationToken).ConfigureAwait(false);
+                var autoClient = autoInject
+                    ? await EnsureAgentConnectedForAutoAsync(cancellationToken).ConfigureAwait(false)
+                    : await EnsureAgentConnectedOrNullAsync(cancellationToken).ConfigureAwait(false);
                 var autoRouting = SelectAutoScreenshotLocatorBackend(
                     wpfBackendAvailable: autoClient is not null,
                     wpfAttempted: GetAutoAgentAttemptSequence() != attemptSequence,
@@ -1341,7 +1344,6 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             catch (Exception ex)
             {
                 if (requestedBackend == InspectionBackend.Auto &&
-                    autoInject &&
                     !hasElementId &&
                     request.Locator is not null &&
                     elementBackend == InspectionBackend.Wpf &&
@@ -8860,7 +8862,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     if (client is null)
                     {
                         canTryWpf = false;
-                        warnings = [autoInject ? GetAutoAgentFallbackWarning() : "backend=auto: WPF agent not connected; used UIA. inject_agent connects it."];
+                        warnings = [GetAutoAgentFallbackWarning()];
                         var failure = GetWpfBackendFailure();
                         fallback = CreateWpfToUiaFallback(
                             attempted: autoInject && GetAutoAgentAttemptSequence() != attemptSequence,
@@ -9119,7 +9121,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     if (client is null)
                     {
                         canTryWpf = false;
-                        warnings = [autoInject ? GetAutoAgentFallbackWarning() : "backend=auto: WPF agent not connected; used UIA. inject_agent connects it."];
+                        warnings = [GetAutoAgentFallbackWarning()];
                         var failure = GetWpfBackendFailure();
                         fallback = CreateWpfToUiaFallback(
                             attempted: autoInject && GetAutoAgentAttemptSequence() != attemptSequence,
