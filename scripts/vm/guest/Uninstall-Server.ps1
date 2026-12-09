@@ -38,7 +38,11 @@ Set-NetFirewallProfile -All -NotifyOnListen True
 $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 $userName = [Security.Principal.WindowsIdentity]::GetCurrent().Name.Split('\', 2)[1]
 $logon = Get-ItemProperty -LiteralPath $winlogon
-if ($logon.AutoAdminLogon -eq '1' -and $logon.DefaultUserName -eq $userName) {
+$settings = 'HKLM:\SOFTWARE\WpfToolsMcp'
+if ((Get-ItemProperty -Path $settings -ErrorAction SilentlyContinue).AutoLogonExisted) {
+    'The automatic logon stays, because it was on before the first setup.'
+}
+elseif ($logon.AutoAdminLogon -eq '1' -and $logon.DefaultUserName -eq $userName) {
     Set-ItemProperty -LiteralPath $winlogon -Name AutoAdminLogon -Value '0'
     # Winlogon reads the password from this LSA secret.
     Add-Type -Namespace WpfQa -Name Lsa -MemberDefinition @'
@@ -64,7 +68,6 @@ public static uint Delete(string name)
     "Turned off the automatic logon of $userName and deleted its password."
 }
 
-$settings = 'HKLM:\SOFTWARE\WpfToolsMcp'
 if (Test-Path -LiteralPath $settings) {
     if ((Get-ItemProperty -LiteralPath $settings).AutomaticUpdatesDisabled) {
         Remove-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -Name NoAutoUpdate, NoAutoRebootWithLoggedOnUsers -ErrorAction SilentlyContinue

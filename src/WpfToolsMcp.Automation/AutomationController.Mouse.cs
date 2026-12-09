@@ -53,7 +53,8 @@ public sealed partial class AutomationController
                         policy,
                         effects,
                         semanticAlternative: "Use click_element for an element-targeted semantic action when available.",
-                        cancellationToken).ConfigureAwait(false);
+                        cancellationToken,
+                        focusWindow: false).ConfigureAwait(false);
                 }
             }
 

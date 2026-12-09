@@ -333,7 +333,7 @@ public static class InteractionTools
         [Description("Session ID")] string sessionId,
         [Description("Element locator")] ElementLocator? locator = null,
         [Description("Element ID (from resolve_element / find_elements)")] string? elementId = null,
-        [Description("Item text to select")] string? text = null,
+        [Description("Item text. An exact match comes first, then a match in another letter case. Fails with item_not_found and the item texts.")] string? text = null,
         [Description("Item index to select (0-based)")] int? index = null,
         [Description("Optional item locator (select a specific item element)")] ElementLocator? itemLocator = null,
         [Description("Optional item elementId (select a specific item element)")] string? itemElementId = null,
@@ -364,6 +364,28 @@ public static class InteractionTools
                         StableMs: stableMs,
                         InteractionPolicy: sessions.ResolveInteractionPolicy(sessionId, interactionPolicy)),
                     cancellationToken),
+                cancellationToken);
+        });
+
+    [McpServerTool(Name = "list_items", UseStructuredContent = true), Description("List the items of a combo box, list, tab control or tree, with the index and text that select_item uses. Opens a closed combo box for a moment and can scroll a list.")]
+    public static Task<ListItemsResponse> ListItems(
+        SessionManager sessions,
+        [Description("Session ID")] string sessionId,
+        [Description("Container locator")] ElementLocator? locator = null,
+        [Description("Container elementId")] string? elementId = null,
+        [Description("Maximum number of items (1 to 1000)")] int maxItems = 100,
+        [Description("Optional native window handle")] long? windowHandle = null,
+        CancellationToken cancellationToken = default) =>
+        McpToolErrors.RunAsync(() =>
+        {
+            var (automation, effectiveWindowHandle) = sessions.GetController(sessionId, windowHandle);
+            return automation.RunExclusiveAsync(
+                () => automation.ListItemsAsync(
+                    locator,
+                    elementId,
+                    string.IsNullOrWhiteSpace(elementId) ? effectiveWindowHandle : windowHandle,
+                    maxItems,
+                    cancellationToken: cancellationToken),
                 cancellationToken);
         });
 

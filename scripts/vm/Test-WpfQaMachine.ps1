@@ -61,7 +61,7 @@ try {
 
     $lease = Get-QaInfoValue $environment 'vmLease'
     if ($lease) {
-        throw "An MCP client ($($lease.clientName)) uses '$VmName' since $($lease.sinceUtc.ToLocalTime().ToString('t')), so the check did not test the mouse, keyboard, and screenshots. The last call of the client was at $($lease.lastCallUtc.ToLocalTime().ToString('T')). Run the check again when the client is done."
+        throw "An MCP client ($($lease.clientName)) uses '$VmName' since $($lease.sinceUtc.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) UTC, so the check did not test the mouse, keyboard, and screenshots. The last call of the client was at $($lease.lastCallUtc.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) UTC. Run the check again when the client is done."
     }
 
     if (-not $hyperV) {

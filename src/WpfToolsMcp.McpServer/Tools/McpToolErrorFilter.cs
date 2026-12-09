@@ -29,6 +29,7 @@ internal static partial class McpToolErrorFilter
 
     private static readonly HashSet<string> StableToolCodes = new(StringComparer.Ordinal)
     {
+        "ambiguous_item",
         "client_origin_unavailable",
         "element_disabled",
         "element_enabled_unknown",
@@ -40,6 +41,7 @@ internal static partial class McpToolErrorFilter
         "focused_element_unavailable",
         "foreground_activation_failed",
         "invoke_unsupported_wpf_target",
+        "item_not_found",
         "observe_state_connection_lost",
         "observe_state_dispatcher_required",
         "observe_state_not_active",
@@ -56,6 +58,7 @@ internal static partial class McpToolErrorFilter
         "screenshot_correlation_missing_viewport_context",
         "subscription_limit_exceeded",
         "uia_action_failed",
+        "uia_element_unavailable",
         "uia_provider_operation_failed",
         "wait_backend_unsupported",
         "wait_window_framework_probe_limit",
@@ -484,7 +487,16 @@ internal static partial class McpToolErrorFilter
     private static string FormatCompatibilityText(ToolErrorInfo error)
     {
         var text = $"{error.Code}: {error.Detail}";
-        if (error.Cause is not { } cause)
+        if (error.Context?.Candidates is { Count: > 0 } candidates && candidates[0].Kind == ToolErrorCandidateKind.Element)
+        {
+            // Many clients show only the text of an error.
+            return Bound(
+                $"{text} Use locator.index or an elementId. Choices: {string.Join(", ", candidates.Select(FormatElementCandidate))}.",
+                MaxCompatibilityTextLength,
+                text);
+        }
+
+        if (error.Cause is not { } cause || RepeatsDetail(error, cause))
         {
             return text;
         }
@@ -509,6 +521,22 @@ internal static partial class McpToolErrorFilter
             MaxCompatibilityTextLength,
             text);
     }
+
+    private static string FormatElementCandidate(ToolErrorCandidate candidate)
+    {
+        var label = string.IsNullOrEmpty(candidate.AutomationId) ? candidate.Name : candidate.AutomationId;
+        return $"[{candidate.Index}] {candidate.ElementType}"
+            + (string.IsNullOrEmpty(label) ? "" : $" (\"{BoundOptional(label, 40)}\")")
+            + (candidate.ElementId is null ? "" : $" {candidate.ElementId}")
+            + (candidate.Bounds is { } bounds ? $" at {bounds.X},{bounds.Y} {bounds.Width}x{bounds.Height}" : "");
+    }
+
+    /// <summary>The detail of many errors is the message of the cause without its code.</summary>
+    private static bool RepeatsDetail(ToolErrorInfo error, DiagnosticCauseInfo cause) =>
+        string.IsNullOrWhiteSpace(cause.Details) &&
+        cause.Message is { } message &&
+        (message == error.Detail ||
+         message.StartsWith($"{error.Code}:", StringComparison.Ordinal) && message[(error.Code.Length + 1)..].Trim() == error.Detail);
 
     private static ToolErrorContext? CreateRequestContext(IDictionary<string, JsonElement>? arguments)
     {

@@ -46,7 +46,7 @@ public sealed partial class AutomationController
             EnsurePhysicalInputAllowed(operation, policy, semanticAlternative);
 
             var effects = new InteractionEffectTracker();
-            var (window, elementPoint) = await ResolvePointerTargetAsync(request, hasElementId, cancellationToken).ConfigureAwait(false);
+            var (window, getElementPoint) = await ResolvePointerTargetAsync(request, hasElementId, cancellationToken).ConfigureAwait(false);
 
             // Focus would close an open menu or drop-down list.
             await PrepareWindowForPhysicalInputAsync(
@@ -59,7 +59,7 @@ public sealed partial class AutomationController
                 focusWindow: false).ConfigureAwait(false);
 
             var windowHandle = window.Properties.NativeWindowHandle.Value;
-            var point = elementPoint ?? GetScreenPoint(windowHandle, request);
+            var point = getElementPoint is null ? GetScreenPoint(windowHandle, request) : await getElementPoint().ConfigureAwait(false);
             var target = WindowFromPoint(new NativeMousePoint(point.X, point.Y));
             if (target == IntPtr.Zero || GetRootOwnerWindow(target) != GetRootOwnerWindow(windowHandle))
             {
@@ -117,11 +117,13 @@ public sealed partial class AutomationController
             : throw new InvalidOperationException("The client area of the window is not available.");
     }
 
-    private async Task<(Window Window, Point? Point)> ResolvePointerTargetAsync(
+    /// <summary>Returns the window, and a method that finds the point when the window is in front.</summary>
+    private async Task<(Window Window, Func<Task<Point>>? GetPoint)> ResolvePointerTargetAsync(
         PointerRequest request,
         bool hasElementId,
         CancellationToken cancellationToken)
     {
+        var operation = request.WheelNotches is null ? "hover" : "mouse_wheel";
         const int timeoutMs = 5_000;
         const int pollIntervalMs = 100;
         const int stableMs = 150;
@@ -139,7 +141,7 @@ public sealed partial class AutomationController
             window = FindWindowByHandle(application, automation, handle.WindowHandle);
             if (handle.Backend == InspectionBackend.Wpf)
             {
-                return (window, await GetWpfPointAsync(window, handle, cancellationToken).ConfigureAwait(false));
+                return (window, () => GetWpfPointAsync(window, handle, operation, cancellationToken));
             }
 
             element = ResolveUiaElementById(window, rawWalker, elementId, out _, UiaHandleResolutionMode.RequireRegisteredIdentity);
@@ -167,7 +169,7 @@ public sealed partial class AutomationController
                 cancellationToken).ConfigureAwait(false);
             if (wpfTarget is not null)
             {
-                return (window, await GetWpfPointAsync(window, wpfTarget.Handle, cancellationToken).ConfigureAwait(false));
+                return (window, () => GetWpfPointAsync(window, wpfTarget.Handle, operation, cancellationToken));
             }
 
             element = await ResolveUiaElementWithWaitAsync(
@@ -182,14 +184,21 @@ public sealed partial class AutomationController
         }
 
         TryScrollIntoView(element);
-        return (window, GetClickPoint(element));
+        return (window, () => Task.FromResult(GetUiaHitPoint(automation, element, GetClickPoint(element), operation)));
     }
 
-    private async Task<Point> GetWpfPointAsync(Window window, ElementHandle handle, CancellationToken cancellationToken) =>
-        GetRectCenterPoint(await ResolveWpfBoundsForHandleAsync(
+    private async Task<Point> GetWpfPointAsync(
+        Window window,
+        ElementHandle handle,
+        string operation,
+        CancellationToken cancellationToken)
+    {
+        var bounds = await ResolveWpfBoundsForHandleAsync(
             window,
             handle,
             autoScroll: true,
             cancellationToken,
-            throwIfScrollFailed: true).ConfigureAwait(false));
+            throwIfScrollFailed: true).ConfigureAwait(false);
+        return await GetWpfHitPointAsync(handle, bounds, operation, cancellationToken).ConfigureAwait(false);
+    }
 }

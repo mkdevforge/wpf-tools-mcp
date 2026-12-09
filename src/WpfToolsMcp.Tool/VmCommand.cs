@@ -14,7 +14,8 @@ internal static class VmCommand
         Use WPF Tools MCP on your own VM or another Windows machine.
 
           wpf-tools-mcp vm setup --hyper-v-vm <VM name> [--name <name>] [--app-setup <script.ps1>]
-              For a Hyper-V VM on this computer. The VM needs no network. Run it as administrator.
+              For a Hyper-V VM on this computer. The VM needs no network. Run it the first time
+              as administrator.
 
           wpf-tools-mcp vm setup --computer-name <address> [--name <name>] [--app-setup <script.ps1>]
               For any other VM or Windows machine, over SSH.
@@ -46,12 +47,16 @@ internal static class VmCommand
           wpf-tools-mcp vm reset --name <name>
               Restores the checkpoint "wpf-qa-clean" of a Hyper-V VM. Restarts other machines.
 
-          wpf-tools-mcp vm call --name <name> --tool <tool> [--arguments <JSON>]
-              Calls one MCP tool and writes the result as JSON, for scripts.
+          wpf-tools-mcp vm call --name <name> --tool <tool> [--arguments <JSON> | --arguments-file <file>]
+              Calls one MCP tool and writes the result as JSON, for scripts. In PowerShell 7:
+              --arguments '{ "sessionId": "..." }'
 
           wpf-tools-mcp vm remove --name <name> [--local-only]
               Removes the server and its settings from the machine and from this computer. The VM
               stays. --local-only is for a machine that no longer exists.
+
+        For a Hyper-V VM, setup, restart, reset, and remove need PowerShell as administrator, or an
+        account in the group "Hyper-V Administrators".
 
         The machine needs Windows 10 or 11 (x64) and a QA user who is an administrator.
         This computer needs PowerShell 7.3 or later, and the OpenSSH client for --computer-name.
@@ -139,7 +144,7 @@ internal static class VmCommand
         var startInfo = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "server", "WpfToolsMcp.McpServer.exe")) { UseShellExecute = false };
         foreach (var argument in (string[])["--connect-hyperv-vm", info.RootElement.GetProperty("hyperVVmId").GetString()!,
                      "--hyperv-port", info.RootElement.GetProperty("port").GetInt32().ToString(CultureInfo.InvariantCulture),
-                     "--http-token-file", Path.Combine(state, "http-token.txt"),
+                     "--http-token-file", GetTokenPath(state),
                      "--shared-folder", info.RootElement.GetProperty("sharedFolder").GetString()!])
         {
             startInfo.ArgumentList.Add(argument);
@@ -148,6 +153,14 @@ internal static class VmCommand
         using var process = Process.Start(startInfo)!;
         process.WaitForExit();
         return process.ExitCode;
+    }
+
+    /// <summary>Setup replaces the plain text token of 0.1.0-preview.30 with an encrypted one.</summary>
+    private static string GetTokenPath(string state)
+    {
+        var encrypted = Path.Combine(state, "http-token.xml");
+        var plain = Path.Combine(state, "http-token.txt");
+        return File.Exists(plain) && !File.Exists(encrypted) ? plain : encrypted;
     }
 
     /// <summary>Converts --computer-name to -ComputerName, and --name=value to two arguments. Other arguments stay unchanged.</summary>

@@ -732,12 +732,37 @@ internal static partial class WpfVisualTreeInspector
         {
             var choice = "/" + string.Join('/', parts
                 .Select((part, i) => i == segmentIndex ? $"{segments[segmentIndex].TypeName}[{index + 1}]" : part));
-            var label = match is FrameworkElement element
-                ? new[] { AutomationProperties.GetAutomationId(element), element.Name, (element as TextBlock)?.Text }.FirstOrDefault(text => !string.IsNullOrEmpty(text))
-                : null;
-            return label is null ? choice : $"{choice} (\"{(label.Length <= 40 ? label : label[..40] + "...")}\")";
+            return choice + DescribeLabel(match);
         });
         return string.Join(", ", choices) + (matches.Length > maxMatches ? $", and {matches.Length - maxMatches} more" : "");
+    }
+
+    /// <summary>Lists the elements with the index that selects each of them.</summary>
+    private static string DescribeLocatorMatches(IReadOnlyList<(DependencyObject Element, string XPath)> ordered)
+    {
+        const int maxMatches = 5;
+        var choices = ordered.Take(maxMatches).Select((match, index) =>
+        {
+            var bounds = GetVisibleRank(match.Element) == 0 ? GetBoundsWpf(match.Element) : null;
+            var place = bounds is null ? "not visible" : $"at {bounds.X},{bounds.Y} {bounds.Width}x{bounds.Height}";
+            return $"[{index}] {match.Element.GetType().Name}{DescribeLabel(match.Element)} {place}";
+        });
+        return string.Join(", ", choices) + (ordered.Count > maxMatches ? $", and {ordered.Count - maxMatches} more" : "");
+    }
+
+    private static string DescribeLabel(DependencyObject item)
+    {
+        var label = item is FrameworkElement element
+            ? new[]
+            {
+                AutomationProperties.GetAutomationId(element),
+                element.Name,
+                AutomationProperties.GetName(element),
+                (element as TextBlock)?.Text,
+                (element as ContentControl)?.Content as string
+            }.FirstOrDefault(text => !string.IsNullOrEmpty(text))
+            : null;
+        return label is null ? "" : $" (\"{(label.Length <= 40 ? label : label[..40] + "...")}\")";
     }
 
     private static string NormalizeXPath(string xpath)
@@ -1654,7 +1679,7 @@ internal static partial class WpfVisualTreeInspector
         {
             throw AgentToolError.Mark(
                 new WpfLocatorAmbiguousException(
-                    $"Locator is ambiguous (found {matches.Count}). Provide 'index' to disambiguate.",
+                    $"Locator is ambiguous (found {matches.Count}). Provide 'index' to disambiguate. Choices: {DescribeLocatorMatches(ordered)}.",
                     ordered),
                 "wpf_resolve:ambiguous");
         }

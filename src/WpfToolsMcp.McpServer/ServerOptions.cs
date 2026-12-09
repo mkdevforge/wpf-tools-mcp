@@ -1,5 +1,9 @@
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Xml;
+using System.Xml.Linq;
 using WpfToolsMcp.Automation;
 
 namespace WpfToolsMcp.McpServer;
@@ -278,11 +282,26 @@ internal sealed record ServerOptions
         url.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
         (IPAddress.TryParse(url.Host, out var address) && IPAddress.IsLoopback(address));
 
+    /// <summary>Reads the password from a PSCredential that Export-Clixml saved. DPAPI encrypts it for the Windows user.</summary>
+    private static string DecryptToken(string xml)
+    {
+        var secret = XDocument.Parse(xml).Descendants().FirstOrDefault(element => element.Name.LocalName == "SS")?.Value
+            ?? throw new FormatException("The file holds no credential.");
+        return Encoding.Unicode.GetString(ProtectedData.Unprotect(Convert.FromHexString(secret), null, DataProtectionScope.CurrentUser));
+    }
+
+    /// <summary>Reads a plain text token, or an encrypted one from the VM setup.</summary>
     private static string ReadTokenFile(string path)
     {
         try
         {
-            return File.ReadAllText(path).Trim();
+            var text = File.ReadAllText(path).Trim();
+            return text.StartsWith('<') ? DecryptToken(text) : text;
+        }
+        catch (Exception ex) when (ex is XmlException or FormatException or CryptographicException)
+        {
+            throw new ArgumentException(
+                $"Cannot decrypt the HTTP token file '{path}'. Only the Windows user who ran setup can read it. {ex.Message}", ex);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

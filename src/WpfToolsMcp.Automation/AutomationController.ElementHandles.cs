@@ -446,6 +446,36 @@ public sealed partial class AutomationController
         return await client.CallAsync<ElementRef>("wpf/resolve_element", request, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Uses an element that is not visible only if no visible element matches.</summary>
+    private async Task<ElementRef> ResolveWpfElementRefPreferVisibleAsync(
+        ElementLocator locator,
+        long windowHandle,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ResolveWpfElementRefAsync(
+                locator,
+                windowHandle,
+                visibleOnly: true,
+                includeOffViewport: true,
+                interactiveOnly: false,
+                interactiveMode: InteractiveMode.Heuristic,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex) when (IsWaitableWpfNotFound(ex))
+        {
+            return await ResolveWpfElementRefAsync(
+                locator,
+                windowHandle,
+                visibleOnly: false,
+                includeOffViewport: true,
+                interactiveOnly: false,
+                interactiveMode: InteractiveMode.Heuristic,
+                cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     internal async Task<ElementRef> ResolveWpfElementRefDetailedAsync(
         ElementLocator locator,
         long windowHandle,
@@ -968,6 +998,60 @@ public sealed partial class AutomationController
             allowAmbiguous: false);
         xpathUsed = resolution.XPath;
         return resolution.Element;
+    }
+
+    /// <summary>
+    /// Returns null if the WPF agent does not find the locator. The application can rebuild its elements
+    /// between the two steps, so a miss in UI Automation starts again from the locator.
+    /// </summary>
+    private async Task<WpfUiaResolution?> ResolveUiaElementForPropertiesAsync(
+        Window window,
+        ElementLocator locator,
+        ITreeWalker controlWalker,
+        ITreeWalker rawWalker,
+        CancellationToken cancellationToken)
+    {
+        const int maxAttempts = 3;
+        for (var attempt = 1; ; attempt++)
+        {
+            var target =
+                await ResolveAsync(visibleOnly: true).ConfigureAwait(false) ??
+                await ResolveAsync(visibleOnly: false).ConfigureAwait(false);
+            if (target is null)
+            {
+                return null;
+            }
+
+            try
+            {
+                return ResolveUiaElementByWpfHandleForProperties(window, controlWalker, rawWalker, target.ElementId, target.Handle);
+            }
+            catch (InvalidOperationException ex) when (ex.Message.StartsWith("stale_element:", StringComparison.Ordinal))
+            {
+                if (attempt == maxAttempts)
+                {
+                    throw new InvalidOperationException(
+                        $"uia_element_unavailable: The locator matches the WPF element {target.Handle.Type} \"{target.Handle.AutomationId ?? target.Handle.Name}\", "
+                        + "but UI Automation does not show it. This is usual for an element that is not visible. "
+                        + "get_computed_properties reads its WPF properties.");
+                }
+
+                await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        Task<ResolvedWpfLocatorTarget?> ResolveAsync(bool visibleOnly) =>
+            TryResolveWpfLocatorTargetForAutoAsync(
+                window,
+                locator,
+                timeoutMs: 0,
+                pollIntervalMs: 100,
+                stableMs: 0,
+                visibleOnly,
+                includeOffViewport: true,
+                interactiveOnly: false,
+                interactiveMode: InteractiveMode.Heuristic,
+                cancellationToken);
     }
 
     private WpfUiaResolution ResolveUiaElementByWpfHandleForProperties(

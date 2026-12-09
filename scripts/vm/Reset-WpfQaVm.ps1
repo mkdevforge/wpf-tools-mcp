@@ -39,8 +39,7 @@ $timeout = [TimeSpan]::FromMinutes($TimeoutMinutes)
 $started = [Diagnostics.Stopwatch]::StartNew()
 
 if ($listen -eq 'HyperV') {
-    Assert-HyperVModule
-    if (-not (Test-QaElevated)) { throw 'This command needs administrator rights. Open PowerShell as administrator and run it again.' }
+    Assert-HyperVAccess
     if ($Restart -or -not $snapshot) {
         Start-HyperVVm $info.hyperVVmName
         $credential = Import-Clixml -LiteralPath (Join-Path $stateDir 'guest-credential.xml')
@@ -82,7 +81,7 @@ switch ($info.kind) {
         $address = Get-GuestIpAddress $info.vmx -Info $info
     }
     'hyperv' {
-        Assert-HyperVModule
+        Assert-HyperVAccess
         if ($Restart -or -not $snapshot) {
             Start-HyperVVm $info.hyperVVmName
             Restart-QaGuest $info $timeout { Get-HyperVGuestAddress $info }

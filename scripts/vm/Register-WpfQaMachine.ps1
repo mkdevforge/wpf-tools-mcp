@@ -63,11 +63,8 @@ if ((Test-Path -LiteralPath $infoPath) -and (Read-QaMachineInfo $Name).kind -eq 
 }
 
 if ($kind -eq 'hyperv') {
-    Assert-HyperVModule
+    Assert-HyperVAccess
     $null = Get-VM -Name $HyperVVmName -ErrorAction Stop
-    if (-not $SkipInitialize -and -not (Test-QaElevated)) {
-        throw 'PowerShell Direct needs an elevated PowerShell on the host. Run this script as administrator, or run guest/Initialize-QaMachine.ps1 in the VM yourself and use -SkipInitialize.'
-    }
 }
 
 if (-not $Credential) {

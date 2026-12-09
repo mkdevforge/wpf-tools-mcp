@@ -2580,9 +2580,10 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             policy,
             effects,
             semanticAlternative: "The target exposes no supported semantic click pattern.",
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            focusWindow: false).ConfigureAwait(false);
 
-        var point = GetClickPoint(element);
+        var point = GetUiaHitPoint(automation, element, GetClickPoint(element), "click_element");
         switch (request.ClickType)
         {
             case ClickType.Single:
@@ -2638,9 +2639,10 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             policy,
             effects,
             semanticAlternative: "The WPF target could not be mapped to a semantic UI Automation action.",
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            focusWindow: false).ConfigureAwait(false);
 
-        var clickPoint = GetRectCenterPoint(bounds);
+        var clickPoint = await GetWpfHitPointAsync(handle, bounds, "click_element", cancellationToken).ConfigureAwait(false);
         switch (request.ClickType)
         {
             case ClickType.Single:
@@ -2726,7 +2728,13 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             throw new InvalidOperationException("Window handle is not available.");
         }
 
+        // The activation of a popup closes it. Its input works while the window that owns it is in front.
         var foregroundBefore = GetForegroundWindow();
+        if (IsPopup(windowHandle) && GetRootOwnerWindow(foregroundBefore) == GetRootOwnerWindow(windowHandle))
+        {
+            return;
+        }
+
         var requiresForegroundTransition = foregroundBefore != windowHandle;
         var windowPattern = window.Patterns.Window.PatternOrDefault;
         var isMinimized = windowPattern is not null &&
@@ -3990,75 +3998,19 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         var pollIntervalMs = Math.Clamp(request.PollIntervalMs, 25, 2000);
         var stableMs = Math.Clamp(request.StableMs, 0, 5000);
 
-        Window window;
-        AutomationElement container;
-
         var controlWalker = automation.TreeWalkerFactory.GetControlViewWalker();
         var rawWalker = automation.TreeWalkerFactory.GetRawViewWalker();
         ElementHandle? itemHandleFromId = null;
         AutomationElement? itemFromElementId = null;
 
-        if (hasElementId)
-        {
-            var elementId = request.ElementId!.Trim();
-            var handle = RequireHandle(elementId);
-
-            if (request.WindowHandle is long requestedHandle && requestedHandle != handle.WindowHandle)
-            {
-                throw new ArgumentException("windowHandle does not match the elementId window.");
-            }
-
-            try
-            {
-                window = FindWindowByHandle(application, automation, handle.WindowHandle);
-            }
-            catch
-            {
-                throw new InvalidOperationException($"stale_element: window_closed for '{elementId}'. Call resolve_element again.");
-            }
-
-            if (handle.Backend == InspectionBackend.Wpf)
-            {
-                container = ResolveUiaElementByWpfHandle(
-                    window,
-                    controlWalker,
-                    rawWalker,
-                    elementId,
-                    handle,
-                    out _);
-            }
-            else if (handle.Backend == InspectionBackend.Uia)
-            {
-                container = ResolveUiaElementById(
-                    window,
-                    rawWalker,
-                    elementId,
-                    out _,
-                    UiaHandleResolutionMode.RequireRegisteredIdentity);
-            }
-            else
-            {
-                throw new InvalidOperationException($"elementId '{elementId}' has unsupported backend '{handle.Backend}'.");
-            }
-        }
-        else
-        {
-            window = request.WindowHandle is long requestedHandle
-                ? FindWindowByHandle(application, automation, requestedHandle)
-                : FindMainWindow(application, automation);
-
-            container = request.AutoWait
-                ? await ResolveUiaElementWithWaitAsync(
-                    window,
-                    request.Locator!,
-                    controlWalker,
-                    rawWalker,
-                    timeoutMs,
-                    pollIntervalMs,
-                    ActionKind.SelectItem,
-                    cancellationToken)
-                : ResolveElement(window, request.Locator!, controlWalker, rawWalker, ActionKind.SelectItem);
-        }
+        var (window, container) = await ResolveItemContainerAsync(
+            request.Locator,
+            request.ElementId,
+            request.WindowHandle,
+            request.AutoWait,
+            timeoutMs,
+            pollIntervalMs,
+            cancellationToken).ConfigureAwait(false);
 
         if (hasItemElementId)
         {
@@ -4134,6 +4086,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 effects,
                 cancellationToken).ConfigureAwait(false);
 
+            CloseDropDownList(container);
+
             if (UiDelayMs > 0)
             {
                 await Task.Delay(UiDelayMs, cancellationToken);
@@ -4157,6 +4111,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 effects,
                 cancellationToken).ConfigureAwait(false);
 
+            CloseDropDownList(container);
+
             if (UiDelayMs > 0)
             {
                 await Task.Delay(UiDelayMs, cancellationToken);
@@ -4167,23 +4123,15 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
 
         if (container.ControlType == ControlType.ComboBox)
         {
-            var comboBox = container.AsComboBox();
-            var expandCollapse = container.Patterns.ExpandCollapse.PatternOrDefault;
-            var wasExpanded = IsExpanded(expandCollapse);
-            if (hasIndex)
-            {
-                comboBox.Select(request.Index!.Value);
-            }
-            else
-            {
-                comboBox.Select(request.Text!);
-            }
-
-            // The selection opens the list. Leave it open only if it was open before.
-            if (!wasExpanded && IsExpanded(expandCollapse))
-            {
-                TryCollapse(expandCollapse!);
-            }
+            var selectedText = await SelectComboBoxItemAsync(
+                container,
+                request.Text,
+                request.Index,
+                request.AutoWait,
+                timeoutMs,
+                controlWalker,
+                rawWalker,
+                cancellationToken).ConfigureAwait(false);
 
             if (UiDelayMs > 0)
             {
@@ -4191,14 +4139,14 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             }
             effects.MarkSemantic();
             trace?.SetSummary("selected=true method=comboBoxSelect");
-            return new SelectItemResponse(true, "comboBoxSelect", effects.ToContract());
+            return new SelectItemResponse(true, "comboBoxSelect", effects.ToContract()) { SelectedText = selectedText };
         }
 
         var allItems = EnumerateSelectableItems(container, controlWalker).ToArray();
         if (allItems.Length == 0)
         {
             throw new InvalidOperationException(
-                $"No selectable items found under locator (ControlType={container.ControlType}, AutomationId={GetAutomationId(container)}, Name={GetName(container)}).");
+                $"item_not_found: No selectable items found under locator (ControlType={container.ControlType}, AutomationId={GetAutomationId(container)}, Name={GetName(container)}).");
         }
 
         var preferredItems = TryFilterItemsToSelectionContainer(container, allItems);
@@ -4206,14 +4154,25 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         AutomationElement? selectedItem = null;
         if (hasIndex)
         {
-            var items = preferredItems is not null && preferredItems.Length > 0 ? preferredItems : allItems;
             var index = request.Index!.Value;
-            if (index < 0 || index >= items.Length)
+            var count = 0;
+            foreach (var item in EnumerateContainerItems(container, controlWalker))
             {
-                throw new InvalidOperationException($"index {index} is out of range (found {items.Length} selectable items).");
+                cancellationToken.ThrowIfCancellationRequested();
+                if (count == index)
+                {
+                    RealizeVirtualItem(item);
+                    selectedItem = item;
+                    break;
+                }
+
+                count++;
             }
 
-            selectedItem = items[index];
+            if (selectedItem is null)
+            {
+                throw CreateItemNotFoundException(text: null, index, count, texts: [], timedOut: false);
+            }
         }
         else
         {
@@ -4223,7 +4182,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 selectedItem = FindUniqueItemByName(preferredItems, text, out var matches);
                 if (matches > 1)
                 {
-                    throw new InvalidOperationException($"Item text '{text}' is ambiguous (found {matches}). Provide index or itemLocator.");
+                    throw CreateAmbiguousItemException(text, matches);
                 }
             }
 
@@ -4232,7 +4191,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 selectedItem = FindUniqueItemByName(allItems, text, out var matches);
                 if (matches > 1)
                 {
-                    throw new InvalidOperationException($"Item text '{text}' is ambiguous (found {matches}). Provide index or itemLocator.");
+                    throw CreateAmbiguousItemException(text, matches);
                 }
 
                 if (selectedItem is null)
@@ -4275,6 +4234,87 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         {
             trace?.Dispose();
         }
+    }
+
+    private async Task<(Window Window, AutomationElement Container)> ResolveItemContainerAsync(
+        ElementLocator? locator,
+        string? elementId,
+        long? windowHandle,
+        bool autoWait,
+        int timeoutMs,
+        int pollIntervalMs,
+        CancellationToken cancellationToken)
+    {
+        var application = EnsureAttached();
+        var automation = EnsureAutomation();
+        var controlWalker = automation.TreeWalkerFactory.GetControlViewWalker();
+        var rawWalker = automation.TreeWalkerFactory.GetRawViewWalker();
+        Window window;
+        AutomationElement container;
+
+        if (!string.IsNullOrWhiteSpace(elementId))
+        {
+            var id = elementId!.Trim();
+            var handle = RequireHandle(id);
+
+            if (windowHandle is long requestedHandle && requestedHandle != handle.WindowHandle)
+            {
+                throw new ArgumentException("windowHandle does not match the elementId window.");
+            }
+
+            try
+            {
+                window = FindWindowByHandle(application, automation, handle.WindowHandle);
+            }
+            catch
+            {
+                throw new InvalidOperationException($"stale_element: window_closed for '{id}'. Call resolve_element again.");
+            }
+
+            if (handle.Backend == InspectionBackend.Wpf)
+            {
+                container = ResolveUiaElementByWpfHandle(
+                    window,
+                    controlWalker,
+                    rawWalker,
+                    id,
+                    handle,
+                    out _);
+            }
+            else if (handle.Backend == InspectionBackend.Uia)
+            {
+                container = ResolveUiaElementById(
+                    window,
+                    rawWalker,
+                    id,
+                    out _,
+                    UiaHandleResolutionMode.RequireRegisteredIdentity);
+            }
+            else
+            {
+                throw new InvalidOperationException($"elementId '{id}' has unsupported backend '{handle.Backend}'.");
+            }
+        }
+        else
+        {
+            window = windowHandle is long requestedHandle
+                ? FindWindowByHandle(application, automation, requestedHandle)
+                : FindMainWindow(application, automation);
+
+            container = autoWait
+                ? await ResolveUiaElementWithWaitAsync(
+                    window,
+                    locator!,
+                    controlWalker,
+                    rawWalker,
+                    timeoutMs,
+                    pollIntervalMs,
+                    ActionKind.SelectItem,
+                    cancellationToken)
+                : ResolveElement(window, locator!, controlWalker, rawWalker, ActionKind.SelectItem);
+        }
+
+        return (window, container);
     }
 
     public async Task<ScrollToElementResponse> ScrollToElementAsync(
@@ -4832,7 +4872,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             policy,
             effects,
             semanticAlternative: "Drag has no semantic automation equivalent.",
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            focusWindow: false).ConfigureAwait(false);
 
         Point start;
         if (hasStartPoint)
@@ -4858,7 +4899,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     autoScroll: request.AutoWait,
                     cancellationToken,
                     throwIfScrollFailed: request.AutoWait).ConfigureAwait(false);
-                start = GetRectCenterPoint(bounds);
+                start = await GetWpfHitPointAsync(handle, bounds, "drag", cancellationToken).ConfigureAwait(false);
             }
             else if (handle.Backend == InspectionBackend.Uia)
             {
@@ -4892,7 +4933,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                         cancellationToken);
                 }
 
-                start = GetDragPoint(source);
+                start = GetUiaHitPoint(automation, source, GetDragPoint(source), "drag");
             }
             else
             {
@@ -4941,7 +4982,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     cancellationToken);
             }
 
-            start = GetDragPoint(source);
+            start = GetUiaHitPoint(automation, source, GetDragPoint(source), "drag");
         }
 
         Point end;
@@ -5361,7 +5402,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
 
             lastFailureReason = failureReason ?? lastFailureReason;
             var elapsed = Stopwatch.GetElapsedTime(start);
-            if (satisfied && (timeoutMs == 0 || elapsed.TotalMilliseconds < timeoutMs))
+            if (satisfied)
             {
                 var elapsedMs = (int)Math.Round(elapsed.TotalMilliseconds, MidpointRounding.AwayFromZero);
                 trace?.SetSummary($"{request.State} succeeded=true attempts={attempts}");
@@ -5375,11 +5416,6 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     BackendUsed = WaitBackend.Uia,
                     LastObservedValue = lastObservedValue
                 };
-            }
-
-            if (satisfied)
-            {
-                lastFailureReason = "condition_met_after_timeout";
             }
 
             if (elapsed.TotalMilliseconds >= timeoutMs)
@@ -5518,14 +5554,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 {
                     try
                     {
-                        var resolved = await ResolveWpfElementRefAsync(
-                            locator!,
-                            windowHandle,
-                            visibleOnly: false,
-                            includeOffViewport: true,
-                            interactiveOnly: false,
-                            interactiveMode: InteractiveMode.Heuristic,
-                            cancellationToken: cancellationToken).ConfigureAwait(false);
+                        var resolved = await ResolveWpfElementRefPreferVisibleAsync(locator!, windowHandle, cancellationToken).ConfigureAwait(false);
                         currentXPath = NormalizeWpfXPath(resolved.XPath);
                     }
                     catch (InvalidOperationException ex) when (IsWaitableWpfNotFound(ex))
@@ -5578,14 +5607,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 {
                     try
                     {
-                        var resolved = await ResolveWpfElementRefAsync(
-                            locator!,
-                            windowHandle,
-                            visibleOnly: false,
-                            includeOffViewport: true,
-                            interactiveOnly: false,
-                            interactiveMode: InteractiveMode.Heuristic,
-                            cancellationToken: cancellationToken).ConfigureAwait(false);
+                        var resolved = await ResolveWpfElementRefPreferVisibleAsync(locator!, windowHandle, cancellationToken).ConfigureAwait(false);
 
                         currentXPath = NormalizeWpfXPath(resolved.XPath);
 
@@ -5689,7 +5711,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
 
             lastFailureReason = failureReason ?? lastFailureReason;
             var elapsed = Stopwatch.GetElapsedTime(start);
-            if (satisfied && (timeoutMs == 0 || elapsed.TotalMilliseconds < timeoutMs))
+            if (satisfied)
             {
                 var elapsedMs = (int)Math.Round(elapsed.TotalMilliseconds, MidpointRounding.AwayFromZero);
                 return new WaitForResponse(
@@ -5702,11 +5724,6 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                     BackendUsed = WaitBackend.Wpf,
                     LastObservedValue = lastObservedValue
                 };
-            }
-
-            if (satisfied)
-            {
-                lastFailureReason = "condition_met_after_timeout";
             }
 
             if (elapsed.TotalMilliseconds >= timeoutMs)
@@ -7801,7 +7818,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         }
 
         throw new InvalidOperationException(
-            $"Locator strategy '{strategyName}' is ambiguous (found {matches.Count}). Provide 'index' to disambiguate.");
+            $"ambiguous_element: Locator strategy '{strategyName}' is ambiguous (found {matches.Count}). Provide 'index' to disambiguate."
+            + BuildAmbiguousCandidatesDetails(matches, maxCandidates: 5));
     }
 
     private static async Task<AutomationElement> ResolveElementWithinRootOrScrollAsync(
@@ -7997,7 +8015,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             policy,
             effects,
             semanticAlternative: "The item exposes neither SelectionItemPattern nor InvokePattern.",
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            focusWindow: false).ConfigureAwait(false);
 
         var point = GetClickPoint(item);
         Mouse.LeftClick(point);
@@ -8010,25 +8029,11 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         string text,
         out int matches)
     {
-        matches = 0;
-        AutomationElement? match = null;
-
-        foreach (var item in items)
-        {
-            var name = GetName(item);
-            if (!string.Equals(name, text, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            matches++;
-            if (matches == 1)
-            {
-                match = item;
-            }
-        }
-
-        return match;
+        var sameText = items.Where(item => string.Equals(GetName(item), text, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var exact = sameText.Where(item => string.Equals(GetName(item), text, StringComparison.Ordinal)).ToArray();
+        var found = exact.Length > 0 ? exact : sameText;
+        matches = found.Length;
+        return found.FirstOrDefault();
     }
 
     private static bool TryGetScrollable(AutomationElement root, ITreeWalker walker, out AutomationElement scrollElement)
@@ -8062,15 +8067,13 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
     {
         if (!TryGetScrollable(container, walker, out var scrollElement))
         {
-            throw new InvalidOperationException(
-                $"Item text '{text}' not found (scanned current view) and container is not scrollable. Consider itemLocator.");
+            throw CreateItemNotFoundException(text, GetItemNames(container, walker));
         }
 
         var scroll = scrollElement.Patterns.Scroll.PatternOrDefault;
         if (scroll is null || !scroll.VerticallyScrollable)
         {
-            throw new InvalidOperationException(
-                $"Item text '{text}' not found (scanned current view) and container is not vertically scrollable. Consider itemLocator.");
+            throw CreateItemNotFoundException(text, GetItemNames(container, walker));
         }
 
         try
@@ -8085,7 +8088,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         await Task.Delay(UiDelayScrollMs, cancellationToken);
 
         var maxScrollSteps = 50;
-        var scanned = 0;
+        var names = new List<string>();
 
         double? lastPercent = null;
         for (var step = 0; step <= maxScrollSteps; step++)
@@ -8093,9 +8096,9 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             cancellationToken.ThrowIfCancellationRequested();
 
             var allItems = EnumerateSelectableItems(container, walker).ToArray();
-            scanned += allItems.Length;
 
             var preferredItems = TryFilterItemsToSelectionContainer(container, allItems);
+            names.AddRange((preferredItems ?? allItems).Select(item => GetName(item) ?? "").Except(names).ToArray());
 
             if (preferredItems is not null && preferredItems.Length > 0)
             {
@@ -8107,8 +8110,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
 
                 if (matches > 1)
                 {
-                    throw new InvalidOperationException(
-                        $"Item text '{text}' is ambiguous (found {matches}). Provide index or itemLocator.");
+                    throw CreateAmbiguousItemException(text, matches);
                 }
             }
 
@@ -8121,8 +8123,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
 
                 if (matches > 1)
                 {
-                    throw new InvalidOperationException(
-                        $"Item text '{text}' is ambiguous (found {matches}). Provide index or itemLocator.");
+                    throw CreateAmbiguousItemException(text, matches);
                 }
             }
 
@@ -8152,8 +8153,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             lastPercent = afterPercent;
         }
 
-        throw new InvalidOperationException(
-            $"Item text '{text}' not found (scanned ~{scanned} items across scroll attempts). Consider itemLocator.");
+        throw CreateItemNotFoundException(text, names);
     }
 
     private static double? TryGetScrollPercent(IScrollPattern scrollPattern, bool vertical)
@@ -9510,21 +9510,14 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 ? FindWindowByHandle(application, automation, requestedHandle)
                 : FindMainWindow(application, automation);
 
-            var wpfTarget = await TryResolveWpfLocatorTargetForAutoAsync(
+            var resolution = await ResolveUiaElementForPropertiesAsync(
                 window,
                 locator!,
-                timeoutMs: 0,
-                pollIntervalMs: 100,
-                stableMs: 0,
-                visibleOnly: false,
-                includeOffViewport: true,
-                interactiveOnly: false,
-                interactiveMode: InteractiveMode.Heuristic,
+                controlWalker,
+                rawWalker,
                 cancellationToken).ConfigureAwait(false);
-
-            if (wpfTarget is not null)
+            if (resolution is not null)
             {
-                var resolution = ResolveUiaElementByWpfHandleForProperties(window, controlWalker, rawWalker, wpfTarget.ElementId, wpfTarget.Handle);
                 element = resolution.Element;
                 xpath = resolution.XPath;
                 uiaMapping = resolution.UiaMapping;
@@ -11161,7 +11154,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 if (matches.Length != 1)
                 {
                     throw new InvalidOperationException(
-                        $"XPath segment '{segment.TypeName}' is ambiguous (found {matches.Length}). Add an index like '{segment.TypeName}[n]'.");
+                        $"ambiguous_element: XPath segment '{segment.TypeName}' is ambiguous (found {matches.Length}). Use one of: {DescribeXPathMatches(segment.TypeName, matches)}.");
                 }
 
                 current = matches[0];
@@ -11169,6 +11162,17 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         }
 
         return current;
+    }
+
+    private static string DescribeXPathMatches(string typeName, IReadOnlyList<AutomationElement> matches)
+    {
+        const int maxMatches = 5;
+        var choices = matches.Take(maxMatches).Select((match, index) =>
+        {
+            var label = new[] { GetAutomationId(match), GetName(match) }.FirstOrDefault(text => !string.IsNullOrEmpty(text));
+            return $"{typeName}[{index + 1}]" + (label is null ? "" : $" (\"{(label.Length <= 40 ? label : label[..40] + "...")}\")");
+        });
+        return string.Join(", ", choices) + (matches.Count > maxMatches ? $", and {matches.Count - maxMatches} more" : "");
     }
 
     private static AutomationElement? TryResolveByIndexOnly(
@@ -11256,7 +11260,8 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
 
         if (locator.Strict)
         {
-            throw new UiaLocatorAmbiguousException(ordered);
+            // The position in the list must be the index that selects the element.
+            throw new UiaLocatorAmbiguousException(OrderMatchesDeterministic(matches, locator));
         }
 
         return ordered[0];
@@ -11266,7 +11271,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
     {
         public UiaLocatorAmbiguousException(IReadOnlyList<AutomationElement> candidates)
             : base(
-                $"Locator is ambiguous (found {candidates.Count}). Provide 'index' to disambiguate."
+                $"ambiguous_element: Locator is ambiguous (found {candidates.Count}). Provide 'index' to disambiguate."
                 + BuildAmbiguousCandidatesDetails(candidates, maxCandidates: 5))
         {
             Candidates = candidates.ToArray();
@@ -11297,7 +11302,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                 ? "bounds=n/a"
                 : $"bounds={bounds.Value.Left},{bounds.Value.Top} {bounds.Value.Width}x{bounds.Value.Height}";
 
-            details.Append("  - ");
+            details.Append($"  [{index}] ");
             details.Append(GetXPathLabel(element));
             AppendCandidateIdentity(details, "name", GetName(element));
             AppendCandidateIdentity(details, "automationId", GetAutomationId(element));

@@ -115,6 +115,7 @@ public sealed partial class AutomationController
 
         var timeoutMs = Math.Clamp(request.TimeoutMs, 0, MaxWaitTimeoutMs);
         var stateName = GetConditionStateName(condition.Kind);
+        await ConnectAgentBeforeWaitAsync(request, cancellationToken).ConfigureAwait(false);
         var structuredStart = Stopwatch.GetTimestamp();
         using var deadlineCts = timeoutMs > 0
             ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
@@ -132,22 +133,6 @@ public sealed partial class AutomationController
                 legacyRequest,
                 waitCancellationToken,
                 deadline).ConfigureAwait(false);
-            if (response.Succeeded &&
-                timeoutMs > 0 &&
-                GetElapsedMilliseconds(structuredStart) >= timeoutMs)
-            {
-                return CreateStructuredTimeoutResponse(
-                    request,
-                    stateName,
-                    response.BackendUsed ?? WaitBackendForRequest(request),
-                    timeoutMs,
-                    structuredStart,
-                    response.Attempts,
-                    response.LastObservation,
-                    response.LastObservedValue,
-                    "condition_met_after_timeout");
-            }
-
             var structuredResponse = response with
             {
                 State = stateName,
@@ -202,6 +187,32 @@ public sealed partial class AutomationController
                 attempts: 0,
                 lastObservation: null,
                 lastObservedValue: CreateUnavailableObservedValue("condition_not_observed"));
+        }
+    }
+
+    /// <summary>The first connection can take some seconds. It must not use the time for the condition.</summary>
+    private async Task ConnectAgentBeforeWaitAsync(WaitForRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Locator is null || request.Backend == InspectionBackend.Uia || IsAgentConnected)
+        {
+            return;
+        }
+
+        try
+        {
+            var application = EnsureAttached();
+            var automation = EnsureAutomation();
+            var window = request.WindowHandle is { } windowHandle
+                ? FindWindowByHandle(application, automation, windowHandle)
+                : FindMainWindow(application, automation);
+            if (GetAutoBackendRoute(window, request.Locator) != AutoBackendRoute.Uia)
+            {
+                _ = await EnsureAgentConnectedForAutoAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The wait does the same steps and reports the failure.
         }
     }
 

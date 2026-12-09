@@ -308,12 +308,9 @@ public sealed partial class AutomationController
             throw new InvalidOperationException("focused_element_unavailable: unable to read the currently focused element.", ex);
         }
 
-        if (AreSameElement(window, element))
-        {
-            throw new InvalidOperationException("focused_element_unavailable: the session window is focused, but no child input target is focused.");
-        }
-
-        if (!IsElementWithinWindow(window, element, rawWalker) && !IsElementInPopupOfWindow(window, element))
+        // UI Automation also reports the window when the focus is in a menu that the application opened. Keys
+        // go to the focused WPF element, so the window is a correct target.
+        if (!AreSameElement(window, element) && !IsElementWithinWindow(window, element, rawWalker) && !IsElementInPopupOfWindow(window, element))
         {
             throw new InvalidOperationException("focused_element_outside_session: the currently focused element does not belong to the active session window.");
         }

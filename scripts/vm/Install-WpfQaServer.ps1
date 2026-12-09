@@ -80,7 +80,7 @@ function Get-OrCreateAccessToken {
 
     $bytes = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
     $token = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
-    [pscredential]::new('mcp', (ConvertTo-SecureString $token -AsPlainText -Force)) | Export-Clixml -LiteralPath $tokenPath
+    Save-QaAccessToken $tokenPath $token
     return $token
 }
 
@@ -117,7 +117,7 @@ switch ($kind) {
         $address = Get-GuestIpAddress $info.vmx -Info $info
     }
     'hyperv' {
-        Assert-HyperVModule
+        Assert-HyperVAccess
         Write-Step "Starting the Hyper-V VM '$($info.hyperVVmName)'"
         Start-HyperVVm $info.hyperVVmName
         $address = Get-HyperVGuestAddress $info

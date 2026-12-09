@@ -241,6 +241,16 @@ function Assert-HyperVModule {
     }
 }
 
+# Administrators and the members of "Hyper-V Administrators" can manage VMs. The
+# members of that group need no elevated PowerShell.
+function Assert-HyperVAccess {
+    Assert-HyperVModule
+    try { $null = Get-VMHost -ErrorAction Stop }
+    catch {
+        throw "Hyper-V does not let this process manage VMs. Open PowerShell as administrator and run the same command. To use the command without administrator rights, add your account to the group 'Hyper-V Administrators', and log on again. Hyper-V: $($_.Exception.Message)"
+    }
+}
+
 function Start-HyperVVm([string] $Name) {
     $vm = Get-VM -Name $Name -ErrorAction Stop
     switch ("$($vm.State)") {
@@ -338,15 +348,26 @@ function Restore-HyperVCheckpoint([string] $VmName, [string] $Name) {
 
 # Lets host users without administrator rights connect to the Hyper-V socket of
 # the MCP server. The ID is the Hyper-V template for port numbers.
+# Only an administrator can change it, so a repeated setup leaves it unchanged.
+function Get-QaHyperVSocketKey([int] $Port) {
+    return "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices\$('{0:x8}' -f $Port)-facb-11e6-bd58-64006a7986d3"
+}
+
 function Register-QaHyperVSocket([int] $Port) {
-    $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices\$('{0:x8}' -f $Port)-facb-11e6-bd58-64006a7986d3"
+    $key = Get-QaHyperVSocketKey $Port
+    if ((Test-Path -LiteralPath $key) -and (Get-ItemProperty -LiteralPath $key).ElementName) { return }
+    if (-not (Test-QaElevated)) {
+        throw 'The first setup on this computer registers the Hyper-V socket of the server, which needs administrator rights. Open PowerShell as administrator and run the same command. Later commands do not need these rights if your account is in the group "Hyper-V Administrators".'
+    }
     if (-not (Test-Path -LiteralPath $key)) { $null = New-Item -Path $key }
     Set-ItemProperty -LiteralPath $key -Name 'ElementName' -Value 'WPF Tools MCP'
 }
 
 function Unregister-QaHyperVSocket([int] $Port) {
-    $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices\$('{0:x8}' -f $Port)-facb-11e6-bd58-64006a7986d3"
-    if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key }
+    $key = Get-QaHyperVSocketKey $Port
+    if (-not (Test-Path -LiteralPath $key)) { return }
+    if (Test-QaElevated) { Remove-Item -LiteralPath $key }
+    else { Write-Warning "The registration of the Hyper-V socket stays, because only an administrator can remove it. It gives no access without a server in a VM. To remove it, run as administrator: Remove-Item -LiteralPath '$key'" }
 }
 
 # Opens a PowerShell Direct session, and waits while the VM starts.
@@ -843,6 +864,24 @@ function Connect-QaShare([string] $Address, [string] $ShareName, [string] $Accou
 # ---------------------------------------------------------------------------
 # MCP server checks
 
+# Returns the encrypted token file of a Hyper-V VM. Version 0.1.0-preview.30 saved
+# the token as plain text.
+function Get-QaHyperVTokenPath([string] $VmName) {
+    $stateDir = Get-QaVmStateDirectory $VmName
+    $path = Join-Path $stateDir 'http-token.xml'
+    $plainPath = Join-Path $stateDir 'http-token.txt'
+    if (Test-Path -LiteralPath $plainPath) {
+        Save-QaAccessToken $path (Get-Content -LiteralPath $plainPath -Raw).Trim()
+        Remove-Item -LiteralPath $plainPath
+    }
+    return $path
+}
+
+# Export-Clixml encrypts the token with DPAPI, so only this Windows user can read it.
+function Save-QaAccessToken([string] $TokenPath, [string] $Token) {
+    [pscredential]::new('mcp', (ConvertTo-SecureString $Token -AsPlainText -Force)) | Export-Clixml -LiteralPath $TokenPath
+}
+
 function Get-QaAccessToken([string] $TokenPath) {
     if (-not (Test-Path -LiteralPath $TokenPath)) {
         throw "No access token was found at '$TokenPath'. Run Install-WpfQaServer.ps1 first."
@@ -904,9 +943,8 @@ function New-QaToolCaller([Uri] $Url, [string] $Token) {
 # Process, which Close-QaBridge stops.
 function Open-QaBridge([pscustomobject] $Info, [string] $ServerDirectory) {
     $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $ServerDirectory 'WpfToolsMcp.McpServer.exe'))
-    $stateDir = Get-QaVmStateDirectory $Info.vmName
     foreach ($argument in @('--connect-hyperv-vm', $Info.hyperVVmId, '--hyperv-port', "$($Info.port)",
-            '--http-token-file', (Join-Path $stateDir 'http-token.txt'), '--shared-folder', $Info.sharedFolder)) {
+            '--http-token-file', (Get-QaHyperVTokenPath $Info.vmName), '--shared-folder', $Info.sharedFolder)) {
         $start.ArgumentList.Add($argument)
     }
     $start.UseShellExecute = $false

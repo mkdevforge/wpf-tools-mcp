@@ -1039,7 +1039,19 @@ public sealed record SelectItemRequest(
 public sealed record SelectItemResponse(
     bool Selected,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MethodUsed = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InteractionEffects? Effects = null)
+{
+    /// <summary>The text of the item in a combo box.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SelectedText { get; init; }
+}
+
+public sealed record ListedItem(int Index, string Text, bool IsSelected);
+
+public sealed record ListItemsResponse(
+    IReadOnlyList<ListedItem> Items,
+    bool Truncated,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TruncatedReason = null);
 
 public sealed record ScrollToElementRequest(
     ElementLocator? Locator = null,
@@ -1377,6 +1389,18 @@ public sealed record BringIntoViewWpfResponse(
     bool BroughtIntoView,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Rect? Bounds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null);
+
+public sealed record GetWpfHitPointRequest(
+    long WindowHandle,
+    string? XPath = null,
+    [property: JsonPropertyName("elementId")] string? ElementId = null);
+
+public sealed record GetWpfHitPointResponse(int X, int Y, long WindowHandle)
+{
+    /// <summary>The element that takes the mouse at each point of the target, or null.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CoveredBy { get; init; }
+}
 
 public sealed record SetWpfValueRequest(
     long? WindowHandle = null,

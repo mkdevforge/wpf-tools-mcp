@@ -295,9 +295,20 @@ function Enable-QaAutoLogon {
         throw "The password for $Domain\$UserName is not correct."
     }
 
+    # Uninstall-Server.ps1 keeps an automatic logon that was there before the first setup.
+    $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+    $logon = Get-ItemProperty -LiteralPath $winlogon
+    if ($logon.AutoAdminLogon -eq '1' -and $logon.DefaultUserName -eq $UserName -and
+        -not (Test-Path -LiteralPath (Join-Path $env:ProgramData 'WpfToolsMcp\server')) -and
+        -not (Get-ItemProperty -Path 'HKLM:\SOFTWARE\WpfToolsMcp' -ErrorAction SilentlyContinue).AutoLogonAdded) {
+        Set-RegistryValue 'HKLM:\SOFTWARE\WpfToolsMcp' 'AutoLogonExisted' 1
+    }
+    else {
+        Set-RegistryValue 'HKLM:\SOFTWARE\WpfToolsMcp' 'AutoLogonAdded' 1
+    }
+
     [WpfQaLogon]::StoreDefaultPassword($plain)
 
-    $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
     Set-RegistryValue $winlogon 'AutoAdminLogon' '1' 'String'
     Set-RegistryValue $winlogon 'DefaultUserName' $UserName 'String'
     Set-RegistryValue $winlogon 'DefaultDomainName' $Domain 'String'
