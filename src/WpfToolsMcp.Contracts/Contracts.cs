@@ -1437,6 +1437,16 @@ public sealed record GetWpfHitPointResponse(int X, int Y, long WindowHandle)
     public string? CoveredBy { get; init; }
 }
 
+/// <summary>A point on the screen, in pixels, in a WPF window or one of its popups.</summary>
+public sealed record GetWpfUiaPeersAtPointRequest(long WindowHandle, int X, int Y);
+
+/// <summary>
+/// The automation peers of the element that WPF hit testing finds at the point and of its ancestors, the innermost
+/// first. Hit testing skips elements that are not visible or do not take the mouse, as the mouse does. UI Automation
+/// finds an element at a point by its bounds, so it can name an empty overlay instead.
+/// </summary>
+public sealed record GetWpfUiaPeersAtPointResponse(IReadOnlyList<UiaMappingSource> Peers);
+
 public sealed record SetWpfValueRequest(
     long? WindowHandle = null,
     ElementLocator? Locator = null,

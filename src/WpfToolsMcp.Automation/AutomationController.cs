@@ -9092,6 +9092,16 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
                         : $"find_elements scanned {responseWpf.ScannedNodes} nodes and returned 0 matches before truncating; try increasing maxNodes (current {maxWpfNodes}) or narrowing root/query.");
                     responseWpf = responseWpf with { Warnings = nextWarnings };
                 }
+
+                // The WPF agent searches the window. Menus, drop-down lists, and tooltips are in windows of their own.
+                if (root is null && GetOpenPopups(new IntPtr(resolvedWindowHandle)).Count > 0)
+                {
+                    responseWpf = responseWpf with
+                    {
+                        Warnings = [.. responseWpf.Warnings ?? [], "backend=wpf does not search the open menus, drop-down lists, and tooltips of the window. backend=auto also searches them and returns their matches in popupMatches."]
+                    };
+                }
+
                 trace?.SetSummary($"{responseWpf.BackendUsed} matches={responseWpf.ReturnedMatches} truncated={responseWpf.Truncated}");
                 return responseWpf;
             }
@@ -12046,9 +12056,32 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
     private static string GetFlaUiXPathLabel(AutomationElement element) =>
         GetControlTypeName(element) ?? GetClassName(element) ?? "Unknown";
 
+    /// <summary>XPaths use the raw view, as all callers do.</summary>
     private static string ComputeXPathSegment(AutomationElement parent, AutomationElement child, ITreeWalker walker)
     {
         var label = GetXPathLabel(child);
+        if (TryGetCachedChildLabels(parent) is { } cachedChildren)
+        {
+            var sameLabel = cachedChildren
+                .Where(sibling => string.Equals(sibling.Label, label, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            if (sameLabel.Length <= 1)
+            {
+                return label;
+            }
+
+            var childRuntimeId = TryGetRuntimeId(child);
+            var cachedIndex = childRuntimeId is null
+                ? -1
+                : Array.FindIndex(sameLabel, sibling => sibling.RuntimeId?.SequenceEqual(childRuntimeId) is true);
+            if (cachedIndex >= 0)
+            {
+                return $"{label}[{cachedIndex + 1}]";
+            }
+
+            // An element without a runtime ID: compare as before.
+        }
+
         var siblings = GetChildren(parent, walker)
             .Where(c => string.Equals(GetXPathLabel(c), label, StringComparison.OrdinalIgnoreCase))
             .ToArray();
@@ -12065,6 +12098,37 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         }
 
         return $"{label}[{oneBasedIndex}]";
+    }
+
+    /// <summary>
+    /// The label and runtime ID of each child in the raw view, from one call. A walk asks for each child and its
+    /// properties alone, which takes seconds for a parent with hundreds of children. Null if UI Automation cannot
+    /// cache them.
+    /// </summary>
+    private static IReadOnlyList<(string Label, int[]? RuntimeId)>? TryGetCachedChildLabels(AutomationElement parent)
+    {
+        try
+        {
+            var automation = parent.Automation;
+            var request = new CacheRequest
+            {
+                TreeScope = FlaUI.Core.Definitions.TreeScope.Element | FlaUI.Core.Definitions.TreeScope.Children,
+                TreeFilter = FlaUI.Core.Conditions.TrueCondition.Default,
+                AutomationElementMode = FlaUI.Core.Definitions.AutomationElementMode.None
+            };
+            request.Add(automation.PropertyLibrary.Element.ControlType);
+            request.Add(automation.PropertyLibrary.Element.ClassName);
+            request.Add(automation.PropertyLibrary.Element.RuntimeId);
+            using (request.Activate())
+            {
+                var cachedParent = parent.FindFirst(FlaUI.Core.Definitions.TreeScope.Element, FlaUI.Core.Conditions.TrueCondition.Default);
+                return cachedParent?.CachedChildren.Select(child => (GetXPathLabel(child), TryGetRuntimeId(child))).ToArray();
+            }
+        }
+        catch (Exception ex) when (ex is COMException or FlaUI.Core.Exceptions.FlaUIException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private static bool AreSameElement(AutomationElement first, AutomationElement second)

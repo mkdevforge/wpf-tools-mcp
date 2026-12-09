@@ -158,12 +158,9 @@ public sealed partial class AutomationController
             }
         }
 
-        if (HasMatch(window))
-        {
-            return window;
-        }
-
-        // The last popup is in front.
+        // A search of a popup takes milliseconds, and a UI Automation search of a large window takes seconds.
+        // The WPF agent did not find the element in the window, so it is most likely in a popup. The last popup
+        // is in front.
         foreach (var popup in popups.Reverse())
         {
             try
@@ -180,6 +177,7 @@ public sealed partial class AutomationController
             }
         }
 
+        // The caller searches the window. It also has elements that only UI Automation shows.
         return window;
 
         bool HasMatch(Window candidate)

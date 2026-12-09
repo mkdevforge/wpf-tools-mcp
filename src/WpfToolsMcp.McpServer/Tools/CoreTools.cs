@@ -306,7 +306,7 @@ public static class CoreInspectionTools
             return outline ? TreeOutline.ToOutline(tree) : tree;
         });
 
-    [McpServerTool(Name = "find_elements", UseStructuredContent = true), Description("Find deterministic, bounded matches without dumping the full tree. The order is the order of the tree, which locator.index counts. Without root, when the WPF agent searched the window, popupMatches has the matches in its open menus, drop-down lists, and tooltips.")]
+    [McpServerTool(Name = "find_elements", UseStructuredContent = true), Description("Find deterministic, bounded matches without dumping the full tree. The order is the order of the tree, which locator.index counts. Without root, when the WPF agent searched the window, popupMatches has the matches in its open menus, drop-down lists, and tooltips. UI Automation finds them, so their XPaths start with uia:.")]
     public static Task<FindElementsResponse> FindElements(
         SessionManager sessions,
         [Description("Session ID")] string sessionId,
