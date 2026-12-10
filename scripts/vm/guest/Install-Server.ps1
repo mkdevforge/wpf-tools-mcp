@@ -44,8 +44,28 @@ $taskName = 'MCP server'
 $share = $config.serverSharedPath
 
 foreach ($value in @($config.clientSharedPath, $config.serverSharedPath, $config.userAccount)) {
-    if ($value -match '[%^&|<>"]') {
-        throw "'$value' contains a character that the server launcher cannot quote: % ^ & | < > `""
+    if ($value -match '[%^&|<>"!\x00-\x1F]') {
+        throw "'$value' contains a character that the server launcher cannot quote safely."
+    }
+}
+
+$transport = "$($config.transport)"
+if ($transport -notin 'http', 'hyperv') {
+    throw "Unsupported transport '$transport'."
+}
+$toolProfile = "$($config.toolProfile)"
+if ($toolProfile -notin 'core', 'diagnostics', 'diagnostic', 'full') {
+    throw "Unsupported tool profile '$toolProfile'."
+}
+$portNumber = [int]$config.port
+if ($portNumber -lt 1 -or $portNumber -gt 65535) {
+    throw "Port '$($config.port)' is out of range."
+}
+$listenAddress = "$($config.listenAddress)"
+if ($transport -eq 'http') {
+    $parsedListen = $null
+    if (-not [Net.IPAddress]::TryParse($listenAddress, [ref]$parsedListen)) {
+        throw "Listen address '$listenAddress' is not a valid IP address."
     }
 }
 
@@ -79,15 +99,20 @@ function Stop-Server {
 
 Stop-Server
 
-# Server files.
+# Server files. Lock down $root/$app/$launcher so non-elevated processes cannot
+# plant DLLs or tamper with start-server.cmd; keep $logs writable by the QA user.
 New-Item -ItemType Directory -Force -Path $root, $logs | Out-Null
+& icacls.exe $root /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "$($config.userAccount):(OI)(CI)RX" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "icacls failed on $root with exit code $LASTEXITCODE." }
+& icacls.exe $logs /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "$($config.userAccount):(OI)(CI)M" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "icacls failed on $logs with exit code $LASTEXITCODE." }
+
 if (Test-Path -LiteralPath $app) {
     Remove-Item -LiteralPath $app -Recurse -Force
 }
 Move-Item -LiteralPath (Join-Path $staging 'app') -Destination $app
 # The files keep the ACL of the staging folder, which only SYSTEM and
-# administrators can read. The server runs without administrator rights, so
-# give the files the permissions of their new folder.
+# administrators can read. Reset them to inherit the locked-down ACL of $root.
 & icacls.exe $app /reset /T /Q | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "icacls /reset failed on $app with exit code $LASTEXITCODE." }
 
@@ -129,13 +154,13 @@ $oem = [Text.Encoding]::GetEncoding($oemCodePage)
 if ($oem.GetString($oem.GetBytes($launcherText)) -cne $launcherText) {
     throw "The server command line has characters that code page $oemCodePage cannot represent: $($config.serverSharedPath), $($config.clientSharedPath). Use paths without these characters."
 }
+# Remove any pre-existing launcher file before writing so its ACL inherits from $root.
+if (Test-Path -LiteralPath $launcher) { Remove-Item -LiteralPath $launcher -Force }
 [IO.File]::WriteAllText($launcher, $launcherText, $oem)
 
-# The firewall rules allow only the local subnet (the host-only or NAT network
-# of a local VM) and the host that runs this installation over SSH.
-$allowedRemote = @('LocalSubnet')
+# Scope inbound firewall rules to the connecting SSH host when known, otherwise LocalSubnet.
 $sshClient = "$env:SSH_CLIENT".Split(' ')[0]
-if ($sshClient) { $allowedRemote += $sshClient }
+$allowedRemote = if ($sshClient) { @($sshClient) } else { @('LocalSubnet') }
 
 # Allow MCP clients in, unless they connect through an SSH tunnel. Never show
 # the firewall prompt on the QA desktop.
@@ -143,31 +168,31 @@ $ruleName = 'WpfToolsMcp-Server-In-TCP'
 Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 if (-not $hyperV -and $config.listenAddress -ne '127.0.0.1') {
     New-NetFirewallRule -Name $ruleName -DisplayName 'WPF Tools MCP server (HTTP)' -Direction Inbound -Action Allow `
-        -Protocol TCP -LocalPort $config.port -Program $exe -Profile Any -RemoteAddress $allowedRemote | Out-Null
+        -Protocol TCP -LocalPort $portNumber -Program $exe -Profile Private,Domain -RemoteAddress $allowedRemote | Out-Null
 }
 Set-NetFirewallProfile -All -NotifyOnListen False
 
 if ($config.smbShareName -or $hyperV) {
     New-Item -ItemType Directory -Force -Path (Join-Path $share 'artifacts'), (Join-Path $share 'apps') | Out-Null
-    & icacls.exe $share /grant "$($config.userAccount):(OI)(CI)M" | Out-Null
+    & icacls.exe $share /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "$($config.userAccount):(OI)(CI)M" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "icacls failed with exit code $LASTEXITCODE." }
 }
 
-# Share the folder with the MCP client over SMB.
+# Share the folder with the MCP client over SMB (encrypted).
 if ($config.smbShareName) {
     $existing = Get-SmbShare -Name $config.smbShareName -ErrorAction SilentlyContinue
-    if ($existing -and $existing.Path -ne $share) {
+    if ($existing -and ($existing.Path -ne $share -or -not $existing.EncryptData)) {
         Remove-SmbShare -Name $config.smbShareName -Force
         $existing = $null
     }
     if (-not $existing) {
-        New-SmbShare -Name $config.smbShareName -Path $share -FullAccess $config.userAccount -CachingMode None | Out-Null
+        New-SmbShare -Name $config.smbShareName -Path $share -FullAccess $config.userAccount -CachingMode None -EncryptData $true | Out-Null
     }
 
     $smbRule = 'WpfToolsMcp-SMB-In-TCP'
     Get-NetFirewallRule -Name $smbRule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     New-NetFirewallRule -Name $smbRule -DisplayName 'WPF Tools MCP shared folder (SMB)' -Direction Inbound `
-        -Action Allow -Protocol TCP -LocalPort 445 -Profile Any -RemoteAddress $allowedRemote | Out-Null
+        -Action Allow -Protocol TCP -LocalPort 445 -Profile Private,Domain -RemoteAddress $allowedRemote | Out-Null
 }
 
 # Start at logon in the QA user's desktop session, without a console window.

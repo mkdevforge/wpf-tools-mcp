@@ -95,11 +95,23 @@ try {
     }
 
     Invoke-SetupStep 'unattended_session' {
-        # Keep the automatic logon from the answer file after its logon count runs out.
+        # Migrate the plaintext password from the answer file into an LSA secret and
+        # remove any cached unattend answer file containing credentials.
         $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
-        Set-RegistryValue $winlogon 'AutoAdminLogon' '1' 'String'
-        Remove-ItemProperty -LiteralPath $winlogon -Name 'AutoLogonCount' -ErrorAction SilentlyContinue
+        $props = Get-ItemProperty -LiteralPath $winlogon -ErrorAction SilentlyContinue
+        if ($props -and $props.PSObject.Properties['DefaultPassword'] -and $props.DefaultPassword) {
+            $userName = if ($props.DefaultUserName) { $props.DefaultUserName } else { $env:USERNAME }
+            $domain = if ($props.DefaultDomainName) { $props.DefaultDomainName } else { $env:USERDOMAIN }
+            $secure = ConvertTo-SecureString $props.DefaultPassword -AsPlainText -Force
+            Enable-QaAutoLogon -UserName $userName -Domain $domain -Password $secure
+        }
+        else {
+            Set-RegistryValue $winlogon 'AutoAdminLogon' '1' 'String'
+            Remove-ItemProperty -LiteralPath $winlogon -Name 'AutoLogonCount' -ErrorAction SilentlyContinue
+            Remove-ItemProperty -LiteralPath $winlogon -Name 'DefaultPassword' -ErrorAction SilentlyContinue
+        }
 
+        Remove-Item -LiteralPath "$env:SystemRoot\Panther\unattend.xml" -Force -ErrorAction SilentlyContinue
         Set-QaDesktopSession
         Disable-QaAutomaticUpdates
         Set-QaTimeSource -Hypervisor VMware

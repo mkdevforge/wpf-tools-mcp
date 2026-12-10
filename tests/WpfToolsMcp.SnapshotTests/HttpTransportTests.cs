@@ -45,6 +45,9 @@ public sealed class HttpTransportTests
         var fromBrowser = CreateInitializeRequest(server.Endpoint, token: Token);
         fromBrowser.Headers.Add("Origin", "http://evil.example");
         using var browserResponse = await http.SendAsync(fromBrowser, cts.Token);
+        var dnsRebind = CreateInitializeRequest(server.Endpoint, token: Token);
+        dnsRebind.Headers.Host = $"attacker.example:{server.Endpoint.Port}";
+        using var dnsRebindResponse = await http.SendAsync(dnsRebind, cts.Token);
         using var valid = await http.SendAsync(CreateInitializeRequest(server.Endpoint, token: Token), cts.Token);
 
         Assert.Multiple(() =>
@@ -53,6 +56,7 @@ public sealed class HttpTransportTests
             Assert.That(noToken.Headers.WwwAuthenticate.ToString(), Is.EqualTo("Bearer"));
             Assert.That(wrongToken.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
             Assert.That(browserResponse.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(dnsRebindResponse.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
             Assert.That(valid.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         });
     }

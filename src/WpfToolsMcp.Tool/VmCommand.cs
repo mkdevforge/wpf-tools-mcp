@@ -97,7 +97,14 @@ internal static class VmCommand
             return 1;
         }
 
-        var startInfo = new ProcessStartInfo("pwsh") { UseShellExecute = false };
+        var pwsh = ResolveExecutableFromPath("pwsh.exe");
+        if (pwsh is null)
+        {
+            Console.Error.WriteLine("'wpf-tools-mcp vm' needs PowerShell 7.3 or later. Install it with: winget install Microsoft.PowerShell");
+            return 1;
+        }
+
+        var startInfo = new ProcessStartInfo(pwsh) { UseShellExecute = false };
         foreach (var argument in (string[])["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(scripts, "Invoke-VmCommand.ps1"), selected.Script,
                      .. args.Skip(1).SelectMany(ToPowerShellArguments), .. selected.Defaults])
         {
@@ -161,6 +168,39 @@ internal static class VmCommand
         var encrypted = Path.Combine(state, "http-token.xml");
         var plain = Path.Combine(state, "http-token.txt");
         return File.Exists(plain) && !File.Exists(encrypted) ? plain : encrypted;
+    }
+
+    /// <summary>Resolves an executable from PATH, explicitly ignoring the current working directory.</summary>
+    internal static string? ResolveExecutableFromPath(string executableName)
+    {
+        var pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (string.IsNullOrWhiteSpace(pathEnv))
+        {
+            return null;
+        }
+
+        foreach (var rawEntry in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var entry = rawEntry.Trim().Trim('"');
+            if (string.IsNullOrEmpty(entry) || entry == "." || !Path.IsPathFullyQualified(entry))
+            {
+                continue;
+            }
+
+            try
+            {
+                var candidate = Path.Combine(entry, executableName);
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Converts --computer-name to -ComputerName, and --name=value to two arguments. Other arguments stay unchanged.</summary>

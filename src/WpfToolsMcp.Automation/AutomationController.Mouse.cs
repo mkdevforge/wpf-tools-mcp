@@ -110,6 +110,7 @@ public sealed partial class AutomationController
             EnsureMouseClickWillNotActivateForeground(
                 request.CoordSpace,
                 new IntPtr(windowHandleUsed),
+                application.ProcessId,
                 point,
                 policy);
 
@@ -162,6 +163,7 @@ public sealed partial class AutomationController
     private static void EnsureMouseClickWillNotActivateForeground(
         MouseCoordinateSpace coordinateSpace,
         IntPtr targetWindow,
+        int targetProcessId,
         Point screenPoint,
         EffectiveInteractionPolicy policy)
     {
@@ -194,6 +196,22 @@ public sealed partial class AutomationController
             throw new InvalidOperationException(
                 "mouse_target_occluded: the requested client point is currently covered by another window. " +
                 "Use click_element for a semantic action, uncover the target, or foreground it explicitly before retrying.");
+        }
+
+        if (coordinateSpace == MouseCoordinateSpace.Screen)
+        {
+            uint candidateProcessId = 0;
+            if (candidate != IntPtr.Zero)
+            {
+                _ = GetWindowThreadProcessId(candidate, out candidateProcessId);
+            }
+
+            if (candidateProcessId != unchecked((uint)targetProcessId))
+            {
+                throw new InvalidOperationException(
+                    "mouse_target_outside_session: the requested screen point does not hit a window owned by the attached application. " +
+                    "Use click_element or target a coordinate inside the attached application window.");
+            }
         }
     }
 

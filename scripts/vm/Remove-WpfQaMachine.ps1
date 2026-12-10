@@ -66,7 +66,7 @@ if (-not $LocalOnly) {
             $setup = 'C:\Program Files\WpfToolsMcp\setup'
             $null = Invoke-GuestSsh $info $address "New-Item -ItemType Directory -Force -Path '$setup' | Out-Null; icacls.exe '$setup' /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null; if (`$LASTEXITCODE) { throw 'icacls failed on the setup folder.' }"
             Copy-ToGuest $info $address @($uninstall) $setup
-            $publicKey = (Get-QaSshPublicKey $info.sshKeyPath).Replace("'", "''")
+            $publicKey = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Get-QaSshPublicKey $info.sshKeyPath))
             Invoke-GuestSsh $info $address "`$ErrorActionPreference = 'Stop'; Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; & '$setup\Uninstall-Server.ps1' -AuthorizedKey '$publicKey'; Remove-Item -LiteralPath '$setup' -Recurse -Force" |
                 ForEach-Object { Write-Host "    $_" }
         }

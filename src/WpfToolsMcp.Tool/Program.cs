@@ -22,7 +22,7 @@ if (File.Exists(serverExe))
 
 if (File.Exists(serverDll))
 {
-    return Run("dotnet", serverDir, [serverDll, .. args]);
+    return Run(VmCommand.ResolveExecutableFromPath("dotnet.exe") ?? "dotnet", serverDir, [serverDll, .. args]);
 }
 
 Console.Error.WriteLine($"Server payload not found under '{serverDir}'. Reinstall the tool or build from source.");

@@ -124,7 +124,7 @@ function Enable-QaOpenSsh {
 
     if (-not (Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue)) {
         New-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -DisplayName 'OpenSSH Server (sshd)' `
-            -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 | Out-Null
+            -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -Profile Private,Domain | Out-Null
     }
 
     # sshd reads keys for administrators only from this file, and only if
@@ -254,7 +254,7 @@ public static class WpfQaLogon
         {
             if (dataPointer != IntPtr.Zero) Marshal.FreeHGlobal(dataPointer);
             Marshal.FreeHGlobal(key.Buffer);
-            if (data.HasValue) Marshal.FreeHGlobal(data.Value.Buffer);
+            if (data.HasValue) Marshal.ZeroFreeGlobalAllocUnicode(data.Value.Buffer);
             LsaClose(policy);
         }
     }

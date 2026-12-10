@@ -9,7 +9,11 @@ Setup-WpfQaHyperVVm.ps1 downloads them on the host instead.
 #>
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$tlsProtocol = [Net.SecurityProtocolType]::Tls12
+if ([Enum]::IsDefined([Net.SecurityProtocolType], 'Tls13')) {
+    $tlsProtocol = $tlsProtocol -bor [Net.SecurityProtocolType]::Tls13
+}
+[Net.ServicePointManager]::SecurityProtocol = $tlsProtocol
 
 $runtimes = @(
     @{ Name = 'Microsoft.WindowsDesktop.App'; Url = 'https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe' },
@@ -27,7 +31,7 @@ foreach ($runtime in $runtimes) {
     # For a VM without internet, the host puts the installer here.
     if (-not (Test-Path -LiteralPath $installer)) { Invoke-WebRequest -Uri $runtime.Url -OutFile $installer -UseBasicParsing }
     $signature = Get-AuthenticodeSignature -FilePath $installer
-    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') {
         throw "The installer from $($runtime.Url) has no valid Microsoft signature ($($signature.Status))."
     }
 

@@ -1,6 +1,9 @@
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Win32.SafeHandles;
 using WpfToolsMcp.AgentProtocol;
 
 namespace WpfToolsMcp.Automation;
@@ -77,7 +80,8 @@ internal sealed class AgentClient : IAsyncDisposable
     public static async Task<AgentClient> ConnectAsync(
         string pipeName,
         TimeSpan timeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? expectedServerPid = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pipeName);
         if (timeout <= TimeSpan.Zero)
@@ -89,14 +93,21 @@ internal sealed class AgentClient : IAsyncDisposable
             serverName: ".",
             pipeName: pipeName,
             direction: PipeDirection.InOut,
-            options: PipeOptions.Asynchronous);
+            options: PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly,
+            impersonationLevel: TokenImpersonationLevel.Anonymous);
 
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             cts.CancelAfter(timeout);
             await pipe.ConnectAsync(cts.Token).ConfigureAwait(false);
-            return new AgentClient(pipe);
+            var client = new AgentClient(pipe);
+            if (expectedServerPid is { } expectedPid)
+            {
+                client.VerifyServerProcessId(expectedPid);
+            }
+
+            return client;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -110,6 +121,31 @@ internal sealed class AgentClient : IAsyncDisposable
             throw;
         }
     }
+
+    public void VerifyServerProcessId(int expectedPid)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        if (!GetNamedPipeServerProcessId(_pipe.SafePipeHandle, out var serverPid))
+        {
+            var error = Marshal.GetLastWin32Error();
+            PoisonConnection();
+            throw new IOException($"Could not verify the process ID of the agent pipe server (Win32 error {error}).");
+        }
+
+        if (serverPid != unchecked((uint)expectedPid))
+        {
+            PoisonConnection();
+            throw new UnauthorizedAccessException(
+                $"Agent pipe server PID {serverPid} does not match expected target process PID {expectedPid}.");
+        }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
 
     public async Task<T> CallAsync<T>(string method, object? @params, CancellationToken cancellationToken)
     {

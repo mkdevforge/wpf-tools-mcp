@@ -84,35 +84,62 @@ public static class ServerEnvironmentDiagnostics
         return adapters;
     }
 
-    private static Task<RenderingEnvironment> GetRenderingAsync(CancellationToken cancellationToken)
-    {
-        // RenderCapability needs a WPF dispatcher thread; use a short-lived STA thread so the
-        // server's own threads never acquire a dispatcher.
-        var completion = new TaskCompletionSource<RenderingEnvironment>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                completion.TrySetResult(new RenderingEnvironment(WpfRenderTier: RenderCapability.Tier >> 16));
-            }
-            catch (Exception ex)
-            {
-                Trace.TraceWarning($"server_environment: WPF render tier unavailable: {ex.GetType().Name}: {ex.Message}");
-                completion.TrySetResult(new RenderingEnvironment(UnavailableReason: "render_tier_query_failed"));
-            }
-            finally
-            {
-                System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown();
-            }
-        })
-        {
-            IsBackground = true,
-            Name = "WpfToolsMcp render tier probe"
-        };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
+    private static readonly SemaphoreSlim RenderProbeGate = new(1, 1);
+    private static RenderingEnvironment? _cachedRendering;
 
-        return WaitForRenderingAsync(completion.Task, cancellationToken);
+    private static async Task<RenderingEnvironment> GetRenderingAsync(CancellationToken cancellationToken)
+    {
+        if (_cachedRendering is { WpfRenderTier: not null } cached)
+        {
+            return cached;
+        }
+
+        await RenderProbeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_cachedRendering is { WpfRenderTier: not null } cachedAfterWait)
+            {
+                return cachedAfterWait;
+            }
+
+            // RenderCapability needs a WPF dispatcher thread; use a short-lived STA thread so the
+            // server's own threads never acquire a dispatcher.
+            var completion = new TaskCompletionSource<RenderingEnvironment>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    completion.TrySetResult(new RenderingEnvironment(WpfRenderTier: RenderCapability.Tier >> 16));
+                }
+                catch (Exception ex)
+                {
+                    Trace.TraceWarning($"server_environment: WPF render tier unavailable: {ex.GetType().Name}: {ex.Message}");
+                    completion.TrySetResult(new RenderingEnvironment(UnavailableReason: "render_tier_query_failed"));
+                }
+                finally
+                {
+                    System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown();
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "WpfToolsMcp render tier probe"
+            };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+
+            var result = await WaitForRenderingAsync(completion.Task, cancellationToken).ConfigureAwait(false);
+            if (result.WpfRenderTier is not null)
+            {
+                _cachedRendering = result;
+            }
+
+            return result;
+        }
+        finally
+        {
+            RenderProbeGate.Release();
+        }
     }
 
     private static async Task<RenderingEnvironment> WaitForRenderingAsync(

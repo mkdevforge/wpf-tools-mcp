@@ -89,4 +89,19 @@ public sealed class ClientPathMapTests
     [TestCase(@"\\", @"D:\client")]
     public void Mappings_require_absolute_folders(string serverPath, string clientPath) =>
         Assert.Throws<ArgumentException>(() => _ = new ClientPathMap([new PathMapping(serverPath, clientPath)]));
+
+    [Test]
+    public void Parent_traversal_cannot_escape_a_mapped_folder()
+    {
+        var escapedSubfolder = Map.ToServer(@"D:\wpf-qa\shared\..\..\Windows\win.ini");
+        var uncSubfolder = Map.ToClient(@"\\vmware-host\Shared Folders\wpf-qa\..\other\file.txt");
+        var uncShareRoot = SmbMap.ToServer(@"\\qa-vm.mshome.net\wpf-qa\..\other\file.txt");
+        Assert.Multiple(() =>
+        {
+            Assert.That(escapedSubfolder, Does.Not.StartWith(@"\\vmware-host\Shared Folders\wpf-qa"));
+            Assert.That(uncSubfolder, Does.Not.StartWith(@"D:\wpf-qa\shared"));
+            Assert.That(uncShareRoot, Does.Not.Contain(".."));
+            Assert.That(Path.GetFullPath(uncShareRoot), Does.StartWith(@"C:\WpfQa\shared\"));
+        });
+    }
 }

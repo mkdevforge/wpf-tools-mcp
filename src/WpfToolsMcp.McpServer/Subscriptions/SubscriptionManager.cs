@@ -12,8 +12,11 @@ public sealed class SubscriptionManager : IDisposable
     private static readonly TimeSpan ResourceReleaseRetryDelay = TimeSpan.FromSeconds(5);
     private const int MaxPropertySubscriptionsPerSession = 8;
     private const int MaxPropertySubscriptionsTotal = 64;
+    private const int MaxBindingSubscriptionsPerSession = 8;
+    private const int MaxBindingSubscriptionsTotal = 64;
     private const int MaxEnvelopeXPathChars = 2_000;
     private const int MaxEnvelopeIdentityChars = 128;
+    private readonly object _bindingSubscriptionSlotsSync = new();
 
     internal sealed record QueuedSubscriptionEvent(SubscriptionEvent Event, int SerializedChars);
 
@@ -157,6 +160,7 @@ public sealed class SubscriptionManager : IDisposable
 
         public Task? Worker { get; set; }
         public bool IsStopping => Volatile.Read(ref _stopRequested) != 0;
+        public bool IsCompleted { get { lock (_sync) { return _completed; } } }
         public bool ResourceReleased => Volatile.Read(ref _resourceReleased) != 0;
         internal DateTimeOffset UtcNow => _utcNow().ToUniversalTime();
 
@@ -747,9 +751,45 @@ public sealed class SubscriptionManager : IDisposable
             windowHandle: windowHandleUsed,
             xpath: rootXPath);
 
-        if (!_subscriptions.TryAdd(subscriptionId, state))
+        lock (_bindingSubscriptionSlotsSync)
         {
-            throw new InvalidOperationException("Failed to register subscription.");
+            var sessionActive = 0;
+            var totalActive = 0;
+            foreach (var existing in _subscriptions.Values)
+            {
+                if (existing.Kind != SubscriptionKind.BindingErrors || existing.IsStopping || existing.IsCompleted)
+                {
+                    continue;
+                }
+
+                totalActive++;
+                if (string.Equals(existing.SessionId, sessionId, StringComparison.Ordinal))
+                {
+                    sessionActive++;
+                }
+            }
+
+            if (sessionActive >= MaxBindingSubscriptionsPerSession)
+            {
+                cts.Dispose();
+                throw new InvalidOperationException(
+                    $"subscription_limit_exceeded: a session supports at most " +
+                    $"{MaxBindingSubscriptionsPerSession} active binding error subscriptions.");
+            }
+
+            if (totalActive >= MaxBindingSubscriptionsTotal)
+            {
+                cts.Dispose();
+                throw new InvalidOperationException(
+                    $"subscription_limit_exceeded: the server supports at most " +
+                    $"{MaxBindingSubscriptionsTotal} active binding error subscriptions.");
+            }
+
+            if (!_subscriptions.TryAdd(subscriptionId, state))
+            {
+                cts.Dispose();
+                throw new InvalidOperationException("Failed to register subscription.");
+            }
         }
 
         state.Worker = Task.Run(() => RunBindingSubscriptionAsync(

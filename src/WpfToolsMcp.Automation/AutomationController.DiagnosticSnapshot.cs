@@ -196,7 +196,7 @@ public sealed partial class AutomationController
                             },
                             token,
                             autoInject: false).ConfigureAwait(false);
-                        capturedScreenshotPath = response.Path;
+                        capturedScreenshotPath = ClientPathMap.Current.ToServer(response.Path);
                         return ToEvidence(response);
                     },
                     ClassifySectionFailure,

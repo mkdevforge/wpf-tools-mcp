@@ -9,6 +9,7 @@ namespace WpfToolsMcp.Automation;
 internal static class HighlightOverlay
 {
     private static readonly object Sync = new();
+    private static readonly ConcurrentDictionary<IntPtr, WindowState> States = new();
     private static OverlayHost? _host;
 
     public static void Hide() => HideCore(ownerId: null);
@@ -69,6 +70,10 @@ internal static class HighlightOverlay
         {
             return await host.ShowAsync(ownerId, bounds, color, thickness, durationMs, cancellationToken).ConfigureAwait(false);
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             lock (Sync)
@@ -79,6 +84,7 @@ internal static class HighlightOverlay
                 }
             }
 
+            host.TryClose();
             return new HighlightOverlayResult(false, ex.GetType().Name + ": " + ex.Message);
         }
     }
@@ -89,6 +95,7 @@ internal static class HighlightOverlay
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private readonly ConcurrentDictionary<int, TaskCompletionSource<HighlightOverlayResult>> _pending = new();
+        private readonly ConcurrentQueue<OverlayCommand> _commands = new();
 
         private int _requestId;
 
@@ -101,6 +108,24 @@ internal static class HighlightOverlay
             };
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
+        }
+
+        public void TryClose()
+        {
+            try
+            {
+                if (_ready.Task.IsCompletedSuccessfully)
+                {
+                    var hwnd = _ready.Task.Result;
+                    if (hwnd != IntPtr.Zero)
+                    {
+                        _ = PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                    }
+                }
+            }
+            catch
+            {
+            }
         }
 
         public bool TryHide(string? ownerId)
@@ -118,22 +143,9 @@ internal static class HighlightOverlay
                     return false;
                 }
 
-                if (ownerId is null)
-                {
-                    _ = SendMessage(hwnd, WM_APP_HIDE, IntPtr.Zero, IntPtr.Zero);
-                    return true;
-                }
-
-                var ownerHandle = GCHandle.Alloc(ownerId, GCHandleType.Normal);
-                try
-                {
-                    _ = SendMessage(hwnd, WM_APP_HIDE, IntPtr.Zero, GCHandle.ToIntPtr(ownerHandle));
-                    return true;
-                }
-                finally
-                {
-                    ownerHandle.Free();
-                }
+                _commands.Enqueue(OverlayCommand.Hide(ownerId));
+                _ = SendMessage(hwnd, WM_APP_WAKE, IntPtr.Zero, IntPtr.Zero);
+                return true;
             }
             catch
             {
@@ -154,6 +166,10 @@ internal static class HighlightOverlay
             {
                 hwnd = await _ready.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch
             {
                 return new HighlightOverlayResult(false, "overlay_not_ready");
@@ -172,25 +188,19 @@ internal static class HighlightOverlay
             }
 
             var payload = new ShowPayload(id, ownerId, bounds, color, thickness, durationMs);
-            var handle = GCHandle.Alloc(payload, GCHandleType.Normal);
+            _commands.Enqueue(OverlayCommand.Show(payload));
             try
             {
-                if (!PostMessage(hwnd, WM_APP_SHOW, IntPtr.Zero, GCHandle.ToIntPtr(handle)))
+                if (!PostMessage(hwnd, WM_APP_WAKE, IntPtr.Zero, IntPtr.Zero))
                 {
                     var error = Marshal.GetLastWin32Error();
                     _pending.TryRemove(id, out _);
-                    handle.Free();
                     return new HighlightOverlayResult(false, $"PostMessage_failed {error}");
                 }
             }
             catch
             {
                 _pending.TryRemove(id, out _);
-                if (handle.IsAllocated)
-                {
-                    handle.Free();
-                }
-
                 return new HighlightOverlayResult(false, "PostMessage_exception");
             }
 
@@ -245,16 +255,21 @@ internal static class HighlightOverlay
                     throw new InvalidOperationException($"CreateWindowEx failed: {Marshal.GetLastWin32Error()}");
                 }
 
-                var state = new WindowState(hwnd, _pending);
-                _ = SetWindowLongPtr(hwnd, GWLP_USERDATA, GCHandle.ToIntPtr(GCHandle.Alloc(state)));
+                var state = new WindowState(hwnd, _pending, _commands);
+                States[hwnd] = state;
 
                 _ready.TrySetResult(hwnd);
 
                 MSG msg;
-                while (GetMessage(out msg, IntPtr.Zero, 0, 0) != 0)
+                while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
                 {
                     TranslateMessage(ref msg);
                     DispatchMessage(ref msg);
+                }
+
+                if (States.TryRemove(hwnd, out var removed))
+                {
+                    removed.DisposeResources();
                 }
             }
             catch (Exception ex)
@@ -269,6 +284,12 @@ internal static class HighlightOverlay
             var bytes = RandomNumberGenerator.GetBytes(4);
             return BitConverter.ToString(bytes).Replace("-", "", StringComparison.Ordinal);
         }
+    }
+
+    private readonly record struct OverlayCommand(ShowPayload? ShowPayload, string? HideOwnerId, bool IsHide)
+    {
+        public static OverlayCommand Show(ShowPayload payload) => new(payload, null, false);
+        public static OverlayCommand Hide(string? ownerId) => new(null, ownerId, true);
     }
 
     private sealed record ShowPayload(
@@ -287,6 +308,7 @@ internal static class HighlightOverlay
 
         private readonly IntPtr _hwnd;
         private readonly ConcurrentDictionary<int, TaskCompletionSource<HighlightOverlayResult>> _pending;
+        private readonly ConcurrentQueue<OverlayCommand> _commands;
         private readonly object _sync = new();
 
         private IntPtr _hdcMem = IntPtr.Zero;
@@ -299,10 +321,50 @@ internal static class HighlightOverlay
 
         public WindowState(
             IntPtr hwnd,
-            ConcurrentDictionary<int, TaskCompletionSource<HighlightOverlayResult>> pending)
+            ConcurrentDictionary<int, TaskCompletionSource<HighlightOverlayResult>> pending,
+            ConcurrentQueue<OverlayCommand> commands)
         {
             _hwnd = hwnd;
             _pending = pending;
+            _commands = commands;
+        }
+
+        public void DrainCommands()
+        {
+            while (_commands.TryDequeue(out var command))
+            {
+                if (command.IsHide)
+                {
+                    if (command.HideOwnerId is null)
+                    {
+                        HandleTimer();
+                    }
+                    else
+                    {
+                        HandleHide(command.HideOwnerId);
+                    }
+                }
+                else if (command.ShowPayload is { } payload)
+                {
+                    HandleShow(payload);
+                }
+            }
+        }
+
+        public void DisposeResources()
+        {
+            lock (_sync)
+            {
+                CleanupSurface();
+            }
+
+            foreach (var pair in _pending)
+            {
+                if (_pending.TryRemove(pair.Key, out var tcs))
+                {
+                    tcs.TrySetResult(new HighlightOverlayResult(false, "overlay_closed"));
+                }
+            }
         }
 
         public void HandleShow(ShowPayload payload)
@@ -443,37 +505,44 @@ internal static class HighlightOverlay
 
         private void EnsureSurface(int width, int height)
         {
-            if (_hdcMem != IntPtr.Zero && _width == width && _height == height)
+            if (_hdcMem != IntPtr.Zero && _hBitmap != IntPtr.Zero && _bits != IntPtr.Zero && _width == width && _height == height)
             {
                 return;
             }
 
             CleanupSurface();
 
-            _width = width;
-            _height = height;
-
-            _hdcMem = CreateCompatibleDC(IntPtr.Zero);
-            if (_hdcMem == IntPtr.Zero)
+            try
             {
-                throw new InvalidOperationException($"CreateCompatibleDC failed: {Marshal.GetLastWin32Error()}");
+                _hdcMem = CreateCompatibleDC(IntPtr.Zero);
+                if (_hdcMem == IntPtr.Zero)
+                {
+                    throw new InvalidOperationException($"CreateCompatibleDC failed: {Marshal.GetLastWin32Error()}");
+                }
+
+                var bmi = new BITMAPINFO();
+                bmi.bmiHeader.biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>();
+                bmi.bmiHeader.biWidth = width;
+                bmi.bmiHeader.biHeight = -height; // top-down
+                bmi.bmiHeader.biPlanes = 1;
+                bmi.bmiHeader.biBitCount = 32;
+                bmi.bmiHeader.biCompression = BI_RGB;
+
+                _hBitmap = CreateDIBSection(_hdcMem, ref bmi, DIB_RGB_COLORS, out _bits, IntPtr.Zero, 0);
+                if (_hBitmap == IntPtr.Zero || _bits == IntPtr.Zero)
+                {
+                    throw new InvalidOperationException($"CreateDIBSection failed: {Marshal.GetLastWin32Error()}");
+                }
+
+                _hOldBitmap = SelectObject(_hdcMem, _hBitmap);
+                _width = width;
+                _height = height;
             }
-
-            var bmi = new BITMAPINFO();
-            bmi.bmiHeader.biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>();
-            bmi.bmiHeader.biWidth = width;
-            bmi.bmiHeader.biHeight = -height; // top-down
-            bmi.bmiHeader.biPlanes = 1;
-            bmi.bmiHeader.biBitCount = 32;
-            bmi.bmiHeader.biCompression = BI_RGB;
-
-            _hBitmap = CreateDIBSection(_hdcMem, ref bmi, DIB_RGB_COLORS, out _bits, IntPtr.Zero, 0);
-            if (_hBitmap == IntPtr.Zero || _bits == IntPtr.Zero)
+            catch
             {
-                throw new InvalidOperationException($"CreateDIBSection failed: {Marshal.GetLastWin32Error()}");
+                CleanupSurface();
+                throw;
             }
-
-            _hOldBitmap = SelectObject(_hdcMem, _hBitmap);
         }
 
         private void CleanupSurface()
@@ -547,54 +616,8 @@ internal static class HighlightOverlay
             var state = GetState(hwnd);
             switch (msg)
             {
-                case WM_APP_SHOW:
-                    if (state is null)
-                    {
-                        break;
-                    }
-
-                    var handlePtr = lParam;
-                    if (handlePtr == IntPtr.Zero)
-                    {
-                        break;
-                    }
-
-                    var gch = GCHandle.FromIntPtr(handlePtr);
-                    try
-                    {
-                        if (gch.Target is ShowPayload payload)
-                        {
-                            state.HandleShow(payload);
-                        }
-                    }
-                    finally
-                    {
-                        if (gch.IsAllocated)
-                        {
-                            gch.Free();
-                        }
-                    }
-
-                    return IntPtr.Zero;
-
-                case WM_APP_HIDE:
-                    if (state is null)
-                    {
-                        break;
-                    }
-
-                    if (lParam == IntPtr.Zero)
-                    {
-                        state.HandleTimer();
-                        return IntPtr.Zero;
-                    }
-
-                    var ownerHandle = GCHandle.FromIntPtr(lParam);
-                    if (ownerHandle.Target is string ownerId)
-                    {
-                        state.HandleHide(ownerId);
-                    }
-
+                case WM_APP_WAKE:
+                    state?.DrainCommands();
                     return IntPtr.Zero;
 
                 case WM_TIMER:
@@ -602,6 +625,11 @@ internal static class HighlightOverlay
                     return IntPtr.Zero;
 
                 case WM_DESTROY:
+                    if (States.TryRemove(hwnd, out var removed))
+                    {
+                        removed.DisposeResources();
+                    }
+
                     PostQuitMessage(0);
                     return IntPtr.Zero;
             }
@@ -613,24 +641,8 @@ internal static class HighlightOverlay
         return DefWindowProc(hwnd, msg, wParam, lParam);
     }
 
-    private static WindowState? GetState(IntPtr hwnd)
-    {
-        try
-        {
-            var ptr = GetWindowLongPtr(hwnd, GWLP_USERDATA);
-            if (ptr == IntPtr.Zero)
-            {
-                return null;
-            }
-
-            var gch = GCHandle.FromIntPtr(ptr);
-            return gch.Target as WindowState;
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    private static WindowState? GetState(IntPtr hwnd) =>
+        States.TryGetValue(hwnd, out var state) ? state : null;
 
     private static void TryEnablePerMonitorDpiAwareness()
     {
@@ -656,10 +668,10 @@ internal static class HighlightOverlay
     private const int SW_SHOWNOACTIVATE = 4;
 
     private const uint WM_DESTROY = 0x0002;
+    private const uint WM_CLOSE = 0x0010;
     private const uint WM_TIMER = 0x0113;
     private const uint WM_APP = 0x8000;
-    private const uint WM_APP_SHOW = WM_APP + 1;
-    private const uint WM_APP_HIDE = WM_APP + 2;
+    private const uint WM_APP_WAKE = WM_APP + 1;
 
     private const byte AC_SRC_OVER = 0x00;
     private const byte AC_SRC_ALPHA = 0x01;

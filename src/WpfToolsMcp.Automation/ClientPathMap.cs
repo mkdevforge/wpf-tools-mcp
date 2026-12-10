@@ -83,6 +83,18 @@ public sealed class ClientPathMap
         }
 
         var candidate = path.Trim().Replace('/', '\\');
+        if (Path.IsPathFullyQualified(candidate))
+        {
+            try
+            {
+                candidate = Path.GetFullPath(candidate);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return path;
+            }
+        }
+
         foreach (var mapping in mappings)
         {
             var from = toClient ? mapping.ServerPath : mapping.ClientPath;

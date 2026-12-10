@@ -270,13 +270,24 @@ try {
     $hasSdk = Invoke-Command -Session $session -ScriptBlock { Test-Path -Path "$env:ProgramFiles\dotnet\sdk\10.*" }
     if (-not $hasSdk) {
         Write-Step 'Installing the .NET 10 SDK in the VM'
-        $guestInstaller = 'C:\Windows\Temp\dotnet-sdk-win-x64.exe'
+        $setupDir = 'C:\Program Files\WpfToolsMcp\setup'
+        Reset-QaDirectFolder $session $setupDir
+        $guestInstaller = Join-Path $setupDir 'dotnet-sdk-win-x64.exe'
         Copy-Item -ToSession $session -LiteralPath $sdk -Destination $guestInstaller -Force
-        Invoke-Command -Session $session -ArgumentList $guestInstaller -ScriptBlock {
-            param($path)
-            $process = Start-Process -FilePath $path -ArgumentList '/install /quiet /norestart' -Wait -PassThru
-            Remove-Item -LiteralPath $path -Force
-            if ($process.ExitCode -notin 0, 3010) { throw "The .NET SDK installer exited with code $($process.ExitCode)." }
+        Invoke-Command -Session $session -ArgumentList $guestInstaller, $setupDir -ScriptBlock {
+            param($path, $dir)
+            try {
+                $signature = Get-AuthenticodeSignature -FilePath $path
+                if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') {
+                    throw "The .NET SDK installer failed Microsoft signature verification ($($signature.Status))."
+                }
+
+                $process = Start-Process -FilePath $path -ArgumentList '/install /quiet /norestart' -Wait -PassThru
+                if ($process.ExitCode -notin 0, 3010) { throw "The .NET SDK installer exited with code $($process.ExitCode)." }
+            }
+            finally {
+                Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 }

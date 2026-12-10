@@ -25,6 +25,7 @@ internal static class AgentServer
         // through the dispatcher that owns their target window.
 
         var connectionTasks = new List<Task>();
+        var consecutiveErrors = 0;
 
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -33,15 +34,33 @@ internal static class AgentServer
             {
                 pipe = CreatePipe(pipeName);
                 await pipe.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
+                consecutiveErrors = 0;
             }
             catch (OperationCanceledException)
             {
                 pipe?.Dispose();
                 break;
             }
+            catch (UnauthorizedAccessException)
+            {
+                pipe?.Dispose();
+                // Pipe name is already owned by another security principal; stop instead of spinning.
+                break;
+            }
             catch
             {
                 pipe?.Dispose();
+                consecutiveErrors++;
+                var delayMs = Math.Min(2_000, 50 << Math.Min(consecutiveErrors - 1, 6));
+                try
+                {
+                    await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+
                 continue;
             }
 

@@ -669,6 +669,9 @@ internal static partial class WpfVisualTreeInspector
 
     private sealed class ObserveStateRegistry
     {
+        private const int MaxActivePerOwner = 8;
+        private const int MaxActiveTotal = 32;
+
         private readonly object _sync = new();
         private readonly Dictionary<string, ObserveStateRecording> _recordings = new(StringComparer.Ordinal);
 
@@ -676,6 +679,27 @@ internal static partial class WpfVisualTreeInspector
         {
             lock (_sync)
             {
+                if (_recordings.Count >= MaxActiveTotal)
+                {
+                    throw new InvalidOperationException(
+                        $"observation_limit_exceeded: the agent supports at most {MaxActiveTotal} active state observations.");
+                }
+
+                var ownerCount = 0;
+                foreach (var existing in _recordings.Values)
+                {
+                    if (string.Equals(existing.OwnerId, recording.OwnerId, StringComparison.Ordinal))
+                    {
+                        ownerCount++;
+                    }
+                }
+
+                if (ownerCount >= MaxActivePerOwner)
+                {
+                    throw new InvalidOperationException(
+                        $"observation_limit_exceeded: a session supports at most {MaxActivePerOwner} active state observations.");
+                }
+
                 _recordings.Add(recording.Id, recording);
             }
         }

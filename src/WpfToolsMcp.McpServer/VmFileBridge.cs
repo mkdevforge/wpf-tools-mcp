@@ -18,12 +18,22 @@ namespace WpfToolsMcp.McpServer;
 internal sealed class VmFileBridge(HttpClient http, string sharedFolder)
 {
     private const long MaxBuildBytes = 4L * 1024 * 1024 * 1024;
+    private const int MaxDownloadsPerResponse = 256;
+    private const long MaxDownloadBytesPerResponse = 256L * 1024 * 1024;
+    private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(2);
 
     private static readonly Uri BaseUrl = new("http://localhost/files/");
     private static readonly string[] OutputFileArguments = ["outputPath", "screenshotOutputPath"];
+    private static readonly HashSet<string> AllowedArtifactExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".json"
+    };
 
     private readonly string _sharedFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sharedFolder));
-    private readonly ConcurrentDictionary<RequestId, Redirect> _redirects = new();
+    private readonly ConcurrentDictionary<RequestId, List<Redirect>> _redirects = new();
 
     private string Artifacts => Path.Combine(_sharedFolder, "artifacts");
 
@@ -50,51 +60,71 @@ internal sealed class VmFileBridge(HttpClient http, string sharedFolder)
             if (GetString(arguments, name) is { } file && !IsInside(Artifacts, Path.GetFullPath(file)))
             {
                 var target = Path.GetFullPath(file);
-                var redirect = AddRedirect(request.Id, Path.GetDirectoryName(target) ?? target);
-                arguments[name] = Path.Combine(redirect.SharedPath, Path.GetFileName(target));
+                var fileName = Path.GetFileName(target);
+                if (string.IsNullOrEmpty(fileName))
+                {
+                    continue;
+                }
+
+                var redirect = AddRedirect(request.Id, Path.GetDirectoryName(target) ?? target, singleFileName: fileName);
+                arguments[name] = Path.Combine(redirect.SharedPath, fileName);
             }
         }
 
         if (GetString(arguments, "outputDirectory") is { } directory && !IsInside(Artifacts, Path.GetFullPath(directory)))
         {
-            arguments["outputDirectory"] = AddRedirect(request.Id, Path.GetFullPath(directory)).SharedPath;
+            arguments["outputDirectory"] = AddRedirect(request.Id, Path.GetFullPath(directory), singleFileName: null).SharedPath;
         }
     }
 
     /// <summary>Downloads the files that a tool result names.</summary>
-    public async Task ProcessResponseAsync(JsonRpcMessage message, CancellationToken cancellationToken)
+    public Task ProcessResponseAsync(JsonRpcMessage message, CancellationToken cancellationToken) =>
+        ProcessResponseAsync(message, sessionId: null, cancellationToken);
+
+    /// <summary>Downloads the files that a tool result names.</summary>
+    public async Task ProcessResponseAsync(JsonRpcMessage message, string? sessionId, CancellationToken cancellationToken)
     {
         if (message is not (JsonRpcResponse or JsonRpcError))
         {
             return;
         }
 
-        _redirects.TryRemove(((JsonRpcMessageWithId)message).Id, out var redirect);
+        _redirects.TryRemove(((JsonRpcMessageWithId)message).Id, out var redirects);
         if (message is not JsonRpcResponse { Result: JsonObject result })
         {
             return;
         }
 
         var downloaded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var pending = new Queue<string>(FindArtifacts(result["structuredContent"]));
-        while (pending.TryDequeue(out var path))
+        var pending = new Queue<(string Path, int Depth)>(FindArtifacts(result["structuredContent"]).Select(path => (path, 0)));
+        var budget = new DownloadBudget(MaxDownloadBytesPerResponse);
+        while (pending.TryDequeue(out var item))
         {
-            if (!downloaded.Add(path))
+            if (!downloaded.Add(item.Path))
             {
                 continue;
             }
 
-            // A result names only some frames of a screenshot sequence. The manifest names all of them.
-            foreach (var frame in await DownloadAsync(path, redirect, cancellationToken).ConfigureAwait(false))
+            if (downloaded.Count > MaxDownloadsPerResponse)
             {
-                pending.Enqueue(frame);
+                throw new InvalidOperationException(
+                    $"The VM response referenced more than {MaxDownloadsPerResponse} artifact files.");
+            }
+
+            // A result names only some frames of a screenshot sequence. The manifest names all of them.
+            foreach (var frame in await DownloadAsync(item.Path, item.Depth, redirects, sessionId, budget, cancellationToken).ConfigureAwait(false))
+            {
+                pending.Enqueue((frame, item.Depth + 1));
             }
         }
 
-        if (redirect is not null)
+        if (redirects is { Count: > 0 })
         {
-            ReplacePaths(result["structuredContent"], redirect);
-            ReplacePaths(result["content"], redirect);
+            foreach (var redirect in redirects)
+            {
+                ReplacePaths(result["structuredContent"], redirect);
+                ReplacePaths(result["content"], redirect);
+            }
         }
     }
 
@@ -104,6 +134,7 @@ internal sealed class VmFileBridge(HttpClient http, string sharedFolder)
     /// </summary>
     internal static bool IsHostBuild(string exePath) =>
         Path.IsPathFullyQualified(exePath) &&
+        Path.GetExtension(exePath).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
         File.Exists(exePath) &&
         !GetFolders(
             Environment.SpecialFolder.Windows,
@@ -114,6 +145,7 @@ internal sealed class VmFileBridge(HttpClient http, string sharedFolder)
     internal static IReadOnlyList<FileInfo> GetBuildFiles(string folder)
     {
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         string[] general =
         [
             .. GetFolders(
@@ -123,13 +155,23 @@ internal sealed class VmFileBridge(HttpClient http, string sharedFolder)
                 Environment.SpecialFolder.ApplicationData,
                 Environment.SpecialFolder.LocalApplicationData,
                 Environment.SpecialFolder.CommonApplicationData),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
+            Path.Combine(profile, "Downloads"),
             Path.TrimEndingDirectorySeparator(Path.GetTempPath())
         ];
+        string[] sensitiveUserFolders =
+        [
+            Path.Combine(profile, ".ssh"),
+            Path.Combine(profile, ".aws"),
+            Path.Combine(profile, ".azure"),
+            Path.Combine(profile, ".kube"),
+            Path.Combine(profile, ".gnupg"),
+            Path.Combine(profile, ".docker")
+        ];
 
-        // Also refuse a parent of these folders, such as C:\Users or a drive.
+        // Also refuse a parent of these folders, such as C:\Users or a drive, or sensitive credential folders.
         if (Path.GetPathRoot(folder) == folder ||
-            general.Any(other => other.Equals(folder, StringComparison.OrdinalIgnoreCase) || IsInside(folder, other)))
+            general.Any(other => other.Equals(folder, StringComparison.OrdinalIgnoreCase) || IsInside(folder, other)) ||
+            sensitiveUserFolders.Any(secret => secret.Equals(folder, StringComparison.OrdinalIgnoreCase) || IsInside(secret, folder)))
         {
             throw new InvalidOperationException(
                 $"launch_app copies the folder of the application to the VM, and '{folder}' holds more than the application. " +
@@ -220,33 +262,174 @@ internal sealed class VmFileBridge(HttpClient http, string sharedFolder)
     }
 
     /// <summary>Downloads one file and returns the files that it names, if it is a manifest.</summary>
-    private async Task<IReadOnlyList<string>> DownloadAsync(string path, Redirect? redirect, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<string>> DownloadAsync(
+        string path,
+        int depth,
+        List<Redirect>? redirects,
+        string? sessionId,
+        DownloadBudget budget,
+        CancellationToken cancellationToken)
     {
-        using var response = await http.GetAsync(
-            new Uri(BaseUrl, $"artifacts?path={Uri.EscapeDataString(Path.GetRelativePath(Artifacts, path))}"),
+        if (!TryResolveDownloadTarget(path, redirects, out var target, out var rootFolder, out var matchedRedirect))
+        {
+            return [];
+        }
+
+        if (!IsAllowedArtifactTarget(target, matchedRedirect))
+        {
+            return [];
+        }
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(DownloadTimeout);
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            new Uri(BaseUrl, $"artifacts?path={Uri.EscapeDataString(Path.GetRelativePath(Artifacts, path))}"));
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            request.Headers.Add(VmLease.SessionHeader, sessionId);
+        }
+
+        using var response = await http.SendAsync(
+            request,
             HttpCompletionOption.ResponseHeadersRead,
-            cancellationToken).ConfigureAwait(false);
+            timeoutCts.Token).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
             // The path of a folder, or of a file that the tool did not write.
             return [];
         }
 
-        await EnsureSuccessAsync(response, $"The VM did not send '{path}'", cancellationToken).ConfigureAwait(false);
-        var target = redirect is not null && IsInside(redirect.SharedPath, path)
-            ? Path.Combine(redirect.HostPath, Path.GetRelativePath(redirect.SharedPath, path))
-            : path;
+        await EnsureSuccessAsync(response, $"The VM did not send '{path}'", timeoutCts.Token).ConfigureAwait(false);
+        EnsureNoReparsePointOnPath(rootFolder, target);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        if (Path.GetFileName(path).Equals("manifest.json", StringComparison.OrdinalIgnoreCase))
+        if (depth == 0 && Path.GetFileName(path).Equals("manifest.json", StringComparison.OrdinalIgnoreCase))
         {
-            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            await File.WriteAllTextAsync(target, redirect?.Apply(text) ?? text, cancellationToken).ConfigureAwait(false);
+            var bytes = await ReadBoundedBytesAsync(response.Content, budget, timeoutCts.Token).ConfigureAwait(false);
+            var text = Encoding.UTF8.GetString(bytes);
+            await File.WriteAllTextAsync(target, matchedRedirect?.Apply(text) ?? text, timeoutCts.Token).ConfigureAwait(false);
             return FindArtifacts(JsonNode.Parse(text)).ToArray();
         }
 
-        await using var file = new FileStream(target, FileMode.Create, FileAccess.Write);
-        await response.Content.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
+        await using var file = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
+        await CopyBoundedAsync(response.Content, file, budget, timeoutCts.Token).ConfigureAwait(false);
         return [];
+    }
+
+    internal bool TryResolveDownloadTarget(
+        string path,
+        IReadOnlyList<Redirect>? redirects,
+        out string target,
+        out string rootFolder,
+        out Redirect? matchedRedirect)
+    {
+        target = "";
+        rootFolder = Artifacts;
+        matchedRedirect = null;
+
+        var fullPath = Path.GetFullPath(path);
+        if (!IsInside(Artifacts, fullPath))
+        {
+            return false;
+        }
+
+        var requestedRoot = Path.Combine(Artifacts, "requested");
+        if (redirects is not null)
+        {
+            foreach (var redirect in redirects)
+            {
+                if (!IsInside(redirect.SharedPath, fullPath))
+                {
+                    continue;
+                }
+
+                if (redirect.SingleFileName is not null)
+                {
+                    var expectedSharedFile = Path.GetFullPath(Path.Combine(redirect.SharedPath, redirect.SingleFileName));
+                    if (!fullPath.Equals(expectedSharedFile, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
+
+                    target = Path.GetFullPath(Path.Combine(redirect.HostPath, redirect.SingleFileName));
+                }
+                else
+                {
+                    var candidate = Path.GetFullPath(Path.Combine(redirect.HostPath, Path.GetRelativePath(redirect.SharedPath, fullPath)));
+                    if (!IsInside(redirect.HostPath, candidate))
+                    {
+                        return false;
+                    }
+
+                    target = candidate;
+                }
+
+                rootFolder = redirect.HostPath;
+                matchedRedirect = redirect;
+                return true;
+            }
+        }
+
+        // Never download unredirected paths inside artifacts\requested\ to avoid cross-request spoofing.
+        if (IsInside(requestedRoot, fullPath))
+        {
+            return false;
+        }
+
+        target = fullPath;
+        rootFolder = Artifacts;
+        return true;
+    }
+
+    private static bool IsAllowedArtifactTarget(string target, Redirect? matchedRedirect) =>
+        matchedRedirect?.SingleFileName is not null ||
+        AllowedArtifactExtensions.Contains(Path.GetExtension(target));
+
+    private static void EnsureNoReparsePointOnPath(string rootFolder, string target)
+    {
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootFolder));
+        var current = Path.GetFullPath(target);
+        while (!current.Equals(root, StringComparison.OrdinalIgnoreCase))
+        {
+            if ((File.Exists(current) || Directory.Exists(current)) &&
+                File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+            {
+                throw new InvalidOperationException($"Refusing to write artifact through symbolic link or junction '{current}'.");
+            }
+
+            var parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrEmpty(parent) || parent.Equals(current, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            current = parent;
+        }
+    }
+
+    private static async Task<byte[]> ReadBoundedBytesAsync(HttpContent content, DownloadBudget budget, CancellationToken cancellationToken)
+    {
+        using var memory = new MemoryStream();
+        await CopyBoundedAsync(content, memory, budget, cancellationToken).ConfigureAwait(false);
+        return memory.ToArray();
+    }
+
+    private static async Task CopyBoundedAsync(HttpContent content, Stream destination, DownloadBudget budget, CancellationToken cancellationToken)
+    {
+        await using var source = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        var buffer = new byte[81920];
+        while (true)
+        {
+            var read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            if (read <= 0)
+            {
+                break;
+            }
+
+            budget.Consume(read);
+            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private IEnumerable<string> FindArtifacts(JsonNode? node) => node switch
@@ -294,10 +477,20 @@ internal sealed class VmFileBridge(HttpClient http, string sharedFolder)
         }
     }
 
-    private Redirect AddRedirect(RequestId id, string hostPath) =>
-        _redirects[id] = new Redirect(
+    private Redirect AddRedirect(RequestId id, string hostPath, string? singleFileName)
+    {
+        var redirect = new Redirect(
             Path.Combine(Artifacts, "requested", Guid.NewGuid().ToString("N")),
-            Path.TrimEndingDirectorySeparator(hostPath));
+            Path.TrimEndingDirectorySeparator(hostPath),
+            singleFileName);
+        var list = _redirects.GetOrAdd(id, static _ => []);
+        lock (list)
+        {
+            list.Add(redirect);
+        }
+
+        return redirect;
+    }
 
     private static bool IsInside(string folder, string path) =>
         path.StartsWith(
@@ -322,7 +515,7 @@ internal sealed class VmFileBridge(HttpClient http, string sharedFolder)
     }
 
     /// <summary>A folder in the VM that stands for a host folder in one tool call.</summary>
-    private sealed record Redirect(string SharedPath, string HostPath)
+    internal sealed record Redirect(string SharedPath, string HostPath, string? SingleFileName = null)
     {
         /// <summary>Replaces the path in plain text and in JSON text.</summary>
         public string Apply(string text) => text
@@ -330,6 +523,22 @@ internal sealed class VmFileBridge(HttpClient http, string sharedFolder)
             .Replace(Escape(SharedPath), Escape(HostPath), StringComparison.OrdinalIgnoreCase);
 
         private static string Escape(string path) => JsonValue.Create(path).ToJsonString()[1..^1];
+    }
+
+    private sealed class DownloadBudget(long maxBytes)
+    {
+        private readonly long _maxBytes = maxBytes;
+        private long _remaining = maxBytes;
+
+        public void Consume(long bytes)
+        {
+            _remaining -= bytes;
+            if (_remaining < 0)
+            {
+                throw new InvalidOperationException(
+                    $"The VM response exceeded the {_maxBytes / (1024 * 1024)} MB artifact download limit.");
+            }
+        }
     }
 
     private sealed class ZipContent(string folder, IReadOnlyList<FileInfo> files) : HttpContent

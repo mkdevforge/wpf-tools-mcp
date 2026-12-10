@@ -13,7 +13,42 @@ function Write-Step([string] $Message) {
 }
 
 function Get-QaVmStateDirectory([string] $VmName) {
+    if ($VmName -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$') {
+        throw "QA machine name '$VmName' is not valid. Use letters, digits, '-', '_', or '.' (starting with a letter or digit)."
+    }
+
     Join-Path $env:LOCALAPPDATA "WpfToolsMcp\vms\$VmName"
+}
+
+function Assert-QaHostAddress([string] $Address) {
+    if ([string]::IsNullOrWhiteSpace($Address) -or $Address.StartsWith('-') -or $Address -match '[\s\x00-\x1F]') {
+        throw "Machine address '$Address' is not valid."
+    }
+
+    $parsedIp = $null
+    if ([Net.IPAddress]::TryParse($Address.Trim('[', ']'), [ref]$parsedIp)) {
+        return
+    }
+
+    if ($Address -notmatch '^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$') {
+        throw "Machine address '$Address' is not a valid IP address or host name."
+    }
+}
+
+function Resolve-QaExecutableFromPath([string] $ExecutableName) {
+    $pathEnv = $env:PATH
+    if ($pathEnv) {
+        foreach ($entry in ($pathEnv -split ';')) {
+            $trimmed = $entry.Trim().Trim('"')
+            if (-not $trimmed -or $trimmed -eq '.') { continue }
+            $candidate = Join-Path $trimmed $ExecutableName
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                return $candidate
+            }
+        }
+    }
+
+    throw "Required executable '$ExecutableName' was not found on PATH."
 }
 
 function Read-QaMachineInfo([string] $VmName) {
@@ -496,20 +531,38 @@ function Restart-QaDirectGuest(
 
 # Downloads the installer of a .NET 10 runtime to this computer.
 function Get-QaRuntimeInstaller([string] $Runtime) {
-    $file = @{
+    $known = @{
         'Microsoft.WindowsDesktop.App' = 'windowsdesktop-runtime-win-x64.exe'
         'Microsoft.AspNetCore.App' = 'aspnetcore-runtime-win-x64.exe'
-    }[$Runtime]
+    }
+    if (-not $known.ContainsKey($Runtime)) {
+        throw "Unsupported .NET runtime '$Runtime'."
+    }
+
+    $file = $known[$Runtime]
     $cache = Join-Path $env:LOCALAPPDATA 'WpfToolsMcp\vm-cache'
     New-Item -ItemType Directory -Force -Path $cache | Out-Null
     $path = Join-Path $cache "10-$file"
     if (-not (Test-Path -LiteralPath $path) -or ((Get-Date) - (Get-Item -LiteralPath $path).LastWriteTime).TotalDays -gt 30) {
         Write-Step "Downloading $file"
         Invoke-WebRequest -Uri "https://aka.ms/dotnet/10.0/$file" -OutFile "$path.partial"
+        $signature = Get-AuthenticodeSignature -FilePath "$path.partial"
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') {
+            Remove-Item -LiteralPath "$path.partial" -Force -ErrorAction SilentlyContinue
+            throw "The downloaded $file installer has no valid Microsoft signature ($($signature.Status))."
+        }
+
         Move-Item -LiteralPath "$path.partial" -Destination $path -Force
     }
+    else {
+        $signature = Get-AuthenticodeSignature -FilePath $path
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') {
+            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+            throw "The cached $file installer failed Microsoft signature verification ($($signature.Status)) and was removed. Re-run setup to download a fresh copy."
+        }
+    }
 
-    # guest/Install-Runtimes.ps1 checks the signature before it runs the file.
+    # guest/Install-Runtimes.ps1 also verifies the signature before it runs the file.
     return $path
 }
 
@@ -536,7 +589,7 @@ function Get-QaSshUser([pscustomobject] $Info) {
 # them, ssh can wait for hours.
 function Get-SshArguments([pscustomobject] $Info, [switch] $KnownHostOnly) {
     $hostKeyChecking = if ($KnownHostOnly) { 'yes' } else { 'accept-new' }
-    @('-i', $Info.sshKeyPath, '-o', "UserKnownHostsFile=$($Info.knownHostsPath)", '-o', "StrictHostKeyChecking=$hostKeyChecking",
+    @('-i', $Info.sshKeyPath, '-o', "UserKnownHostsFile=`"$($Info.knownHostsPath)`"", '-o', "StrictHostKeyChecking=$hostKeyChecking",
         '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3', '-o', 'LogLevel=ERROR', '-o', "User=$(Get-QaSshUser $Info)")
 }
 
@@ -546,14 +599,16 @@ function Get-SshArguments([pscustomobject] $Info, [switch] $KnownHostOnly) {
 # -InputText goes to the standard input of the command, for secrets that must
 # not appear on a command line.
 function Invoke-GuestSsh([pscustomobject] $Info, [string] $Address, [string] $Command, [switch] $KnownHostOnly, [string] $InputText) {
+    Assert-QaHostAddress $Address
     $script = "`$ProgressPreference = 'SilentlyContinue'; $Command"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
-    $sshArgs = (Get-SshArguments $Info -KnownHostOnly:$KnownHostOnly) + @($Address, "powershell.exe -NoProfile -NonInteractive -EncodedCommand $encoded")
+    $sshArgs = (Get-SshArguments $Info -KnownHostOnly:$KnownHostOnly) + @('--', $Address, "powershell.exe -NoProfile -NonInteractive -EncodedCommand $encoded")
+    $sshExe = Resolve-QaExecutableFromPath 'ssh.exe'
     $output = if ($PSBoundParameters.ContainsKey('InputText')) {
-        $InputText | & ssh @sshArgs 2>&1 | ForEach-Object { "$_" }
+        $InputText | & $sshExe @sshArgs 2>&1 | ForEach-Object { "$_" }
     }
     else {
-        & ssh @sshArgs 2>&1 | ForEach-Object { "$_" }
+        & $sshExe @sshArgs 2>&1 | ForEach-Object { "$_" }
     }
     if ($LASTEXITCODE -ne 0) {
         throw "SSH command failed with exit code $LASTEXITCODE`: $($output -join [Environment]::NewLine)"
@@ -573,8 +628,10 @@ function Test-GuestSsh([pscustomobject] $Info, [string] $Address, [switch] $Know
 }
 
 function Copy-ToGuest([pscustomobject] $Info, [string] $Address, [string[]] $Sources, [string] $GuestDirectory) {
-    $scpArgs = (Get-SshArguments $Info) + @('-r', '-q') + $Sources + @("$Address`:$($GuestDirectory -replace '\\', '/')")
-    $output = & scp @scpArgs 2>&1 | ForEach-Object { "$_" }
+    Assert-QaHostAddress $Address
+    $scpExe = Resolve-QaExecutableFromPath 'scp.exe'
+    $scpArgs = (Get-SshArguments $Info) + @('-r', '-q', '--') + $Sources + @("$Address`:$($GuestDirectory -replace '\\', '/')")
+    $output = & $scpExe @scpArgs 2>&1 | ForEach-Object { "$_" }
     if ($LASTEXITCODE -ne 0) {
         throw "Copying to the guest failed with exit code $LASTEXITCODE`: $($output -join ' ')"
     }
@@ -639,9 +696,11 @@ function Open-QaServerConnection([pscustomobject] $Info, [string] $Address, [int
     $localPort = $listener.LocalEndpoint.Port
     $listener.Stop()
 
-    $sshArgs = (Get-SshArguments $Info) + @('-N', '-o', 'ExitOnForwardFailure=yes', '-L', "$($localPort):127.0.0.1:$Port", $Address)
+    Assert-QaHostAddress $Address
+    $sshExe = Resolve-QaExecutableFromPath 'ssh.exe'
+    $sshArgs = (Get-SshArguments $Info -KnownHostOnly) + @('-N', '-o', 'ExitOnForwardFailure=yes', '-L', "$($localPort):127.0.0.1:$Port", '--', $Address)
     # Start-Process joins an argument array without quotes, so quote it here.
-    $tunnel = Start-Process ssh -ArgumentList (ConvertTo-QaCommandLine $sshArgs) -NoNewWindow -PassThru
+    $tunnel = Start-Process $sshExe -ArgumentList (ConvertTo-QaCommandLine $sshArgs) -NoNewWindow -PassThru
     $connection = [pscustomobject]@{ Url = [Uri]"http://127.0.0.1:$localPort/mcp"; Tunnel = $tunnel }
     try {
         Wait-Until {
@@ -770,10 +829,11 @@ function Invoke-QaMachineInitializationOverSsh(
     $null = Invoke-GuestSsh $Info $Address "New-Item -ItemType Directory -Force -Path '$guestDirectory' | Out-Null"
     Copy-ToGuest $Info $Address @((Join-Path $PSScriptRoot 'guest\QaMachine.ps1'), (Join-Path $PSScriptRoot 'guest\Initialize-QaMachine.ps1')) $guestDirectory
 
+    $escapedPublicKey = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($PublicKey)
     $command = @"
 `$ErrorActionPreference = 'Stop'
 `$password = [Console]::In.ReadLine()
-`$arguments = @{ AuthorizedKey = '$($PublicKey.Replace("'", "''"))'; DisableAutomaticUpdates = `$$DisableAutomaticUpdates }
+`$arguments = @{ AuthorizedKey = '$escapedPublicKey'; DisableAutomaticUpdates = `$$DisableAutomaticUpdates }
 if (`$password) { `$arguments.AutoLogonPassword = ConvertTo-SecureString `$password -AsPlainText -Force }
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 try { & '$guestDirectory\Initialize-QaMachine.ps1' @arguments }

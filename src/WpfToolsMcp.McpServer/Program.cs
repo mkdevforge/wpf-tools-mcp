@@ -19,6 +19,8 @@ ServerOptions options;
 try
 {
     options = ServerOptions.Parse(args, Environment.GetEnvironmentVariable);
+    // Clear the bearer token from the process environment so launched apps and injectors never inherit it.
+    Environment.SetEnvironmentVariable("WPF_TOOLS_MCP_HTTP_TOKEN", null);
     ClientPathMap.Current = new ClientPathMap(options.PathMappings);
 }
 catch (ArgumentException ex)
@@ -93,10 +95,14 @@ static async Task RunHttpAsync(ServerOptions options)
         _ = Task.Run(() => OldArtifacts.Delete(artifacts, days, logger, app.Lifetime.ApplicationStopping));
     }
 
-    var guard = new HttpAccessGuard(options.HttpToken, logger);
+    var guard = new HttpAccessGuard(options.HttpToken, logger, HttpAccessGuard.GetAllowedHosts(options));
     app.Use(guard.InvokeAsync);
-    app.Use(lease.InvokeAsync);
-    app.MapMcp(options.HttpUrl.AbsolutePath);
+    var mcpPath = options.HttpUrl.AbsolutePath;
+    app.Use((context, next) =>
+        context.Request.Path.Equals(mcpPath, StringComparison.OrdinalIgnoreCase)
+            ? lease.InvokeAsync(context, next)
+            : next(context));
+    app.MapMcp(mcpPath);
     if (options.Transport == ServerTransport.HyperV)
     {
         app.MapVmFiles(options.PathMappings[0].ServerPath, lease);

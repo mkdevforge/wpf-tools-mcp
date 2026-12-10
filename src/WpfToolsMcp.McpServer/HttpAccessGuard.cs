@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Http;
@@ -7,27 +8,59 @@ using Microsoft.Net.Http.Headers;
 namespace WpfToolsMcp.McpServer;
 
 /// <summary>
-/// Admits only MCP clients that are not web pages and that present the access
-/// token, when one is configured.
+/// Admits only MCP clients that are not web pages, use an allowed Host header,
+/// and present the access token when one is configured.
 /// </summary>
 /// <remarks>
 /// MCP clients do not send an Origin header; browsers send one with every
-/// cross-site request. Rejecting requests with an Origin header keeps web pages,
-/// including DNS-rebinding pages on a loopback endpoint, from driving the desktop.
+/// cross-site request. Rejecting requests with an Origin header and validating
+/// the Host header keeps web pages, including DNS-rebinding pages on a loopback
+/// endpoint, from driving the desktop.
 /// </remarks>
 internal sealed class HttpAccessGuard
 {
     private readonly byte[]? _tokenHash;
+    private readonly HashSet<string>? _allowedHosts;
     private readonly ILogger _logger;
 
-    public HttpAccessGuard(string? token, ILogger logger)
+    public HttpAccessGuard(string? token, ILogger logger, IEnumerable<string>? allowedHosts = null)
     {
         _tokenHash = token is null ? null : SHA256.HashData(Encoding.UTF8.GetBytes(token));
+        _allowedHosts = allowedHosts is null
+            ? null
+            : new HashSet<string>(allowedHosts.Select(NormalizeHost), StringComparer.OrdinalIgnoreCase);
         _logger = logger;
+    }
+
+    public static IReadOnlyCollection<string>? GetAllowedHosts(ServerOptions options)
+    {
+        if (options.Transport == ServerTransport.HyperV || !options.HttpListensBeyondLoopback)
+        {
+            return ["localhost", "127.0.0.1", "::1"];
+        }
+
+        if (IPAddress.TryParse(options.HttpUrl.Host, out var address) &&
+            !address.Equals(IPAddress.Any) &&
+            !address.Equals(IPAddress.IPv6Any))
+        {
+            return ["localhost", "127.0.0.1", "::1", address.ToString()];
+        }
+
+        return null;
     }
 
     public async Task InvokeAsync(HttpContext context, RequestDelegate next)
     {
+        if (_allowedHosts is not null && !IsAllowedHost(context.Request.Host))
+        {
+            _logger.LogWarning(
+                "Rejected an HTTP request from {RemoteAddress} with Host {Host}: unexpected host header.",
+                context.Connection.RemoteIpAddress,
+                context.Request.Host.ToString());
+            await WriteErrorAsync(context, StatusCodes.Status403Forbidden, "Unexpected Host header.");
+            return;
+        }
+
         if (context.Request.Headers.ContainsKey(HeaderNames.Origin))
         {
             _logger.LogWarning(
@@ -50,6 +83,19 @@ internal sealed class HttpAccessGuard
 
         await next(context);
     }
+
+    private bool IsAllowedHost(HostString host)
+    {
+        if (!host.HasValue)
+        {
+            return false;
+        }
+
+        return _allowedHosts!.Contains(NormalizeHost(host.Host));
+    }
+
+    private static string NormalizeHost(string host) =>
+        host.Trim().Trim('[', ']');
 
     private bool HasValidToken(HttpRequest request)
     {

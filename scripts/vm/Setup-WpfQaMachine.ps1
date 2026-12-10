@@ -89,7 +89,8 @@ function Invoke-GuestScript([string] $Path, [string] $LogPath) {
 
     # The exit code goes to the output, because 3010 is not a failure.
     $file = Split-Path $Path -Leaf
-    $output = Invoke-GuestSsh $info $ComputerName "& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$directory\$($file.Replace("'", "''"))' 2>&1 | ForEach-Object { `"`$_`" }; `$code = `$LASTEXITCODE; Remove-Item -LiteralPath '$directory' -Recurse -Force -ErrorAction SilentlyContinue; `"exit:`$code`"; exit 0"
+    $escapedFile = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($file)
+    $output = Invoke-GuestSsh $info $ComputerName "& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '$directory\$escapedFile' 2>&1 | ForEach-Object { `"`$_`" }; `$code = `$LASTEXITCODE; Remove-Item -LiteralPath '$directory' -Recurse -Force -ErrorAction SilentlyContinue; `"exit:`$code`"; exit 0"
     $text = @($output | Where-Object { $_ -notmatch '^exit:-?\d+$' })
     $text | ForEach-Object { Write-Host "    $_" }
     if ($LogPath) { Add-Content -LiteralPath $LogPath -Value $text -Encoding utf8NoBOM }

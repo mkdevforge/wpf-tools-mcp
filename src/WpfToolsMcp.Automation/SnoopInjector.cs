@@ -1,6 +1,6 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace WpfToolsMcp.Automation;
 
@@ -42,25 +42,28 @@ internal static class SnoopInjector
         }
 
         var targetHwndInt = unchecked((int)targetHwnd);
-        var args = new StringBuilder();
-        args.Append("-t ").Append(targetPid).Append(' ');
-        args.Append("-h ").Append(targetHwndInt).Append(' ');
-        args.Append("-a ").Append('"').Append(assets.AgentDllPath).Append('"').Append(' ');
-        args.Append("-c ").Append('"').Append("WpfToolsMcp.Agent.EntryPoint").Append('"').Append(' ');
-        args.Append("-m ").Append('"').Append("Start").Append('"').Append(' ');
-        args.Append("-s ").Append('"').Append(pipeName).Append('"').Append(' ');
-        args.Append("-v");
-
         var startInfo = new ProcessStartInfo
         {
             FileName = injectorExe,
-            Arguments = args.ToString(),
             WorkingDirectory = assets.SnoopDir,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true
         };
+        foreach (var argument in (string[])
+                 [
+                     "-t", targetPid.ToString(CultureInfo.InvariantCulture),
+                     "-h", targetHwndInt.ToString(CultureInfo.InvariantCulture),
+                     "-a", assets.AgentDllPath,
+                     "-c", "WpfToolsMcp.Agent.EntryPoint",
+                     "-m", "Start",
+                     "-s", pipeName,
+                     "-v"
+                 ])
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
 
         using var workspace = InjectorLaunchWorkspace.Create();
         workspace.ApplyTo(startInfo);

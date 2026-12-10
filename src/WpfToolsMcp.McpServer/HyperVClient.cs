@@ -48,6 +48,7 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, string sha
         var handler = new SocketsHttpHandler
         {
             UseProxy = false,
+            AllowAutoRedirect = false,
             ConnectCallback = async (_, cancellationToken) => await ConnectAsync(cancellationToken).ConfigureAwait(false)
         };
         var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
@@ -84,6 +85,7 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, string sha
     private sealed class Bridge(HttpClient http, VmFileBridge files, StdioServerTransport stdio, ILoggerFactory loggerFactory, ILogger logger) : IAsyncDisposable
     {
         private readonly SemaphoreSlim _connectLock = new(1, 1);
+        private readonly SemaphoreSlim _deliverySlots = new(8, 8);
         private Connection? _connection;
         private JsonRpcRequest? _initialize;
 
@@ -124,11 +126,12 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, string sha
             }
         }
 
-        private async Task DeliverAsync(JsonRpcMessage message, CancellationToken cancellationToken)
+        private async Task DeliverAsync(JsonRpcMessage message, string? sessionId, CancellationToken cancellationToken)
         {
+            await _deliverySlots.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await files.ProcessResponseAsync(message, cancellationToken).ConfigureAwait(false);
+                await files.ProcessResponseAsync(message, sessionId, cancellationToken).ConfigureAwait(false);
                 await stdio.SendMessageAsync(message, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -144,6 +147,10 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, string sha
                         $"The tool ran in the VM, but its files did not arrive on this computer: {GetReason(ex)}",
                         cancellationToken).ConfigureAwait(false);
                 }
+            }
+            finally
+            {
+                _deliverySlots.Release();
             }
         }
 
@@ -164,6 +171,7 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, string sha
             }
 
             _connectLock.Dispose();
+            _deliverySlots.Dispose();
         }
 
         private static bool IsSessionLost(Exception exception) =>
@@ -246,7 +254,7 @@ internal sealed class HyperVClient(Guid vmId, int port, string token, string sha
                     }
 
                     // A download must not hold back other messages.
-                    _ = DeliverAsync(message, cancellationToken);
+                    _ = DeliverAsync(message, connection.Transport.SessionId, cancellationToken);
                 }
             }
             catch (Exception ex) when (ex is OperationCanceledException or ChannelClosedException or IOException or HttpRequestException)

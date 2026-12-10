@@ -6264,7 +6264,8 @@ internal static partial class WpfVisualTreeInspector
         return true;
     }
 
-    private static readonly Dictionary<string, Type?> OwnerTypeCache = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxOwnerTypeCacheEntries = 512;
+    private static readonly Dictionary<string, Type> OwnerTypeCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object OwnerTypeCacheSync = new();
 
     private static bool TryResolveAttachedDependencyProperty(
@@ -6275,13 +6276,26 @@ internal static partial class WpfVisualTreeInspector
     {
         dependencyProperty = null!;
 
+        if (string.IsNullOrWhiteSpace(ownerHint) || ownerHint.Contains(',', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
         Type? ownerType;
         lock (OwnerTypeCacheSync)
         {
             if (!OwnerTypeCache.TryGetValue(ownerHint, out ownerType))
             {
                 ownerType = ResolveTypeByName(ownerHint, elementType);
-                OwnerTypeCache[ownerHint] = ownerType;
+                if (ownerType is not null)
+                {
+                    if (OwnerTypeCache.Count >= MaxOwnerTypeCacheEntries)
+                    {
+                        OwnerTypeCache.Clear();
+                    }
+
+                    OwnerTypeCache[ownerHint] = ownerType;
+                }
             }
         }
 
@@ -6298,7 +6312,7 @@ internal static partial class WpfVisualTreeInspector
         {
             var field = ownerType.GetField(
                 fieldName,
-                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.FlattenHierarchy);
+                BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy);
 
             if (field is null || field.FieldType != typeof(DependencyProperty))
             {
@@ -6322,22 +6336,9 @@ internal static partial class WpfVisualTreeInspector
 
     private static Type? ResolveTypeByName(string hint, Type elementType)
     {
-        if (string.IsNullOrWhiteSpace(hint))
+        if (string.IsNullOrWhiteSpace(hint) || hint.Contains(',', StringComparison.Ordinal))
         {
             return null;
-        }
-
-        // Full name fast paths
-        try
-        {
-            var direct = Type.GetType(hint, throwOnError: false, ignoreCase: true);
-            if (direct is not null)
-            {
-                return direct;
-            }
-        }
-        catch
-        {
         }
 
         var assemblies = new[]
@@ -6348,10 +6349,10 @@ internal static partial class WpfVisualTreeInspector
             typeof(System.Windows.Media.RenderOptions).Assembly
         }.Distinct().ToArray();
 
-        // If it looks like a full name, prefer Assembly.GetType lookups.
+        // If it looks like a full name, search already-loaded assemblies without loading new ones.
         if (hint.Contains('.', StringComparison.Ordinal))
         {
-            foreach (var asm in assemblies)
+            foreach (var asm in assemblies.Concat(AppDomain.CurrentDomain.GetAssemblies()).Distinct())
             {
                 try
                 {

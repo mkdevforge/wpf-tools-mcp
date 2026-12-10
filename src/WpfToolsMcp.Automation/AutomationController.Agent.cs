@@ -331,6 +331,7 @@ public sealed partial class AutomationController
             stage = FailureDiagnostics.Stages.PipeConnection;
             var connectFirstClient = await TryConnectToAgentWithRetryAsync(
                 pipeName,
+                pid,
                 totalTimeout: TimeSpan.FromSeconds(2),
                 operationToken);
 
@@ -412,7 +413,7 @@ public sealed partial class AutomationController
             }
 
             stage = FailureDiagnostics.Stages.PipeConnection;
-            var client = await ConnectToAgentWithRetryAsync(pipeName, operationToken);
+            var client = await ConnectToAgentWithRetryAsync(pipeName, pid, operationToken);
             AgentCapabilitiesResponse injectedCapabilities;
             try
             {
@@ -2040,7 +2041,8 @@ public sealed partial class AutomationController
             connectClient = await AgentClient.ConnectAsync(
                 pipeName,
                 timeout: PassiveAgentConnectTimeout,
-                cancellationToken);
+                cancellationToken,
+                expectedServerPid: pid);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -2299,7 +2301,7 @@ public sealed partial class AutomationController
             : fallback;
     }
 
-    private static async Task<AgentClient> ConnectToAgentWithRetryAsync(string pipeName, CancellationToken cancellationToken)
+    private static async Task<AgentClient> ConnectToAgentWithRetryAsync(string pipeName, int expectedPid, CancellationToken cancellationToken)
     {
         var start = Stopwatch.GetTimestamp();
         var timeout = TimeSpan.FromSeconds(3);
@@ -2310,7 +2312,11 @@ public sealed partial class AutomationController
 
             try
             {
-                return await AgentClient.ConnectAsync(pipeName, timeout: TimeSpan.FromMilliseconds(500), cancellationToken);
+                return await AgentClient.ConnectAsync(pipeName, timeout: TimeSpan.FromMilliseconds(500), cancellationToken, expectedServerPid: expectedPid);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                throw;
             }
             catch
             {
@@ -2318,11 +2324,12 @@ public sealed partial class AutomationController
             }
         }
 
-        return await AgentClient.ConnectAsync(pipeName, timeout: TimeSpan.FromSeconds(1), cancellationToken);
+        return await AgentClient.ConnectAsync(pipeName, timeout: TimeSpan.FromSeconds(1), cancellationToken, expectedServerPid: expectedPid);
     }
 
     private static async Task<AgentClient?> TryConnectToAgentWithRetryAsync(
         string pipeName,
+        int expectedPid,
         TimeSpan totalTimeout,
         CancellationToken cancellationToken)
     {
@@ -2339,7 +2346,11 @@ public sealed partial class AutomationController
 
             try
             {
-                return await AgentClient.ConnectAsync(pipeName, timeout: TimeSpan.FromMilliseconds(350), cancellationToken);
+                return await AgentClient.ConnectAsync(pipeName, timeout: TimeSpan.FromMilliseconds(350), cancellationToken, expectedServerPid: expectedPid);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                throw;
             }
             catch
             {

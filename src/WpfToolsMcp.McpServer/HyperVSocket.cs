@@ -89,6 +89,7 @@ internal sealed class HyperVListenerFactory(ILoggerFactory loggerFactory) : ICon
 
     private sealed class Listener(EndPoint endPoint, Socket socket, ILoggerFactory loggerFactory) : IConnectionListener
     {
+        private readonly ILogger _logger = loggerFactory.CreateLogger("WpfToolsMcp.HyperVSocket");
         private readonly SocketConnectionContextFactory _connections = new(
             new SocketConnectionFactoryOptions(),
             loggerFactory.CreateLogger("WpfToolsMcp.HyperVSocket"));
@@ -97,6 +98,7 @@ internal sealed class HyperVListenerFactory(ILoggerFactory loggerFactory) : ICon
 
         public async ValueTask<ConnectionContext?> AcceptAsync(CancellationToken cancellationToken = default)
         {
+            var consecutiveFailures = 0;
             while (true)
             {
                 try
@@ -111,9 +113,24 @@ internal sealed class HyperVListenerFactory(ILoggerFactory loggerFactory) : ICon
                 {
                     return null;
                 }
-                catch (SocketException)
+                catch (SocketException ex)
                 {
-                    // The client disconnected before the accept completed.
+                    // The client disconnected before accept completed, or the socket hit a transient error.
+                    consecutiveFailures++;
+                    if (consecutiveFailures >= 5)
+                    {
+                        _logger.LogWarning(ex, "Hyper-V socket accept failed ({Count} consecutive errors).", consecutiveFailures);
+                    }
+
+                    var delayMs = Math.Min(1000, 10 << Math.Min(consecutiveFailures - 1, 7));
+                    try
+                    {
+                        await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return null;
+                    }
                 }
             }
         }

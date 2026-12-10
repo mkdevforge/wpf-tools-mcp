@@ -207,6 +207,17 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         };
         EnsureNotAttached();
 
+        if (request.ExePath.Contains("://", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("exePath must be an executable file path, not a URI.", nameof(request));
+        }
+
+        var extension = Path.GetExtension(request.ExePath);
+        if (!string.IsNullOrEmpty(extension) && !extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException($"exePath must reference an .exe executable, not '{extension}'.", nameof(request));
+        }
+
         if (Path.IsPathRooted(request.ExePath) && !File.Exists(request.ExePath))
         {
             throw FailureDiagnostics.Exception(
@@ -224,63 +235,61 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         var waitTimeout = TimeSpan.FromMilliseconds(waitMs);
         Exception? lastLaunchError = null;
 
-        foreach (var launchStrategy in CreateLaunchStartInfos(request))
+        var launchStrategy = CreateDirectLaunchStartInfo(request);
+        try
         {
+            _application = Application.Launch(launchStrategy.StartInfo);
+            ResolvedProcessTarget? launchedTarget = null;
+            Exception? launchInitError = null;
             try
             {
-                _application = Application.Launch(launchStrategy.StartInfo);
-                ResolvedProcessTarget? launchedTarget = null;
-                Exception? launchInitError = null;
-                try
-                {
-                    launchedTarget = ProcessTargetResolver.ResolveByPid(_application.ProcessId);
-                }
-                catch (ActionableFailureException ex) when (
-                    request.ReuseExistingInstance &&
-                    string.Equals(ex.Failure.Code, "process_not_found", StringComparison.Ordinal))
-                {
-                    launchInitError = ex;
-                }
-
-                if (launchedTarget is not null &&
-                    TryInitializeApplication(_application, waitTimeout, out launchInitError))
-                {
-                    EnsureCurrentProcessInstance(launchedTarget.Identity, "launched process initialization");
-
-                    _processIdentity = launchedTarget.Identity;
-                    var launchResponse = new LaunchAppResponse(SessionId: "", _application.ProcessId, _application.Name);
-                    return Task.FromResult(launchResponse);
-                }
-
-                if (!request.ReuseExistingInstance)
-                {
-                    throw launchInitError ?? new InvalidOperationException(
-                        $"Failed to initialize launched application (strategy: {launchStrategy.Name}).");
-                }
-
-                _application.Dispose();
-                _application = null;
-
-                if (TryAttachToExistingInstance(request.ExePath, waitTimeout, out var attachError))
-                {
-                    var attachResponse = new LaunchAppResponse(SessionId: "", _application!.ProcessId, _application.Name);
-                    return Task.FromResult(attachResponse);
-                }
-
-                throw new InvalidOperationException(
-                    $"Launch strategy '{launchStrategy.Name}' failed to resolve a main window and fallback attach to an existing instance was unsuccessful.",
-                    attachError ?? launchInitError);
+                launchedTarget = ProcessTargetResolver.ResolveByPid(_application.ProcessId);
             }
-            catch (ProcessSelectionAmbiguityException)
+            catch (ActionableFailureException ex) when (
+                request.ReuseExistingInstance &&
+                string.Equals(ex.Failure.Code, "process_not_found", StringComparison.Ordinal))
             {
-                Cleanup();
-                throw;
+                launchInitError = ex;
             }
-            catch (Exception ex)
+
+            if (launchedTarget is not null &&
+                TryInitializeApplication(_application, waitTimeout, out launchInitError))
             {
-                lastLaunchError = ex;
-                Cleanup();
+                EnsureCurrentProcessInstance(launchedTarget.Identity, "launched process initialization");
+
+                _processIdentity = launchedTarget.Identity;
+                var launchResponse = new LaunchAppResponse(SessionId: "", _application.ProcessId, _application.Name);
+                return Task.FromResult(launchResponse);
             }
+
+            if (!request.ReuseExistingInstance)
+            {
+                throw launchInitError ?? new InvalidOperationException(
+                    $"Failed to initialize launched application (strategy: {launchStrategy.Name}).");
+            }
+
+            _application.Dispose();
+            _application = null;
+
+            if (TryAttachToExistingInstance(request.ExePath, waitTimeout, out var attachError))
+            {
+                var attachResponse = new LaunchAppResponse(SessionId: "", _application!.ProcessId, _application.Name);
+                return Task.FromResult(attachResponse);
+            }
+
+            throw new InvalidOperationException(
+                $"Launch strategy '{launchStrategy.Name}' failed to resolve a main window and fallback attach to an existing instance was unsuccessful.",
+                attachError ?? launchInitError);
+        }
+        catch (ProcessSelectionAmbiguityException)
+        {
+            Cleanup();
+            throw;
+        }
+        catch (Exception ex)
+        {
+            lastLaunchError = ex;
+            Cleanup();
         }
 
         if (lastLaunchError is ActionableFailureException actionable)
@@ -322,21 +331,11 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         return false;
     }
 
-    private static IReadOnlyList<(ProcessStartInfo StartInfo, string Name)> CreateLaunchStartInfos(LaunchAppRequest request)
+    private static (ProcessStartInfo StartInfo, string Name) CreateDirectLaunchStartInfo(LaunchAppRequest request)
     {
-        var shellStartInfo = CreateLaunchStartInfo(request, useShellExecute: true);
         var directStartInfo = CreateLaunchStartInfo(request, useShellExecute: false);
-
-        directStartInfo.RedirectStandardOutput = true;
-        directStartInfo.RedirectStandardError = true;
-        directStartInfo.RedirectStandardInput = true;
         ApplyWindowsGuiEnvironmentDefaults(directStartInfo);
-
-        return
-        [
-            (shellStartInfo, "shellExecute"),
-            (directStartInfo, "directProcess")
-        ];
+        return (directStartInfo, "directProcess");
     }
 
     private static ProcessStartInfo CreateLaunchStartInfo(LaunchAppRequest request, bool useShellExecute)
@@ -346,6 +345,12 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
             FileName = request.ExePath,
             UseShellExecute = useShellExecute,
         };
+
+        if (!useShellExecute)
+        {
+            // Never leak the MCP server's HTTP bearer token into launched applications.
+            startInfo.Environment.Remove("WPF_TOOLS_MCP_HTTP_TOKEN");
+        }
 
         if (!string.IsNullOrWhiteSpace(request.WorkingDirectory))
         {
@@ -693,7 +698,7 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
 
             using (process)
             {
-                if (TryObserveProcessExit(process))
+                if (TryObserveProcessExit(process) || !MatchesTrackedProcessIdentity(process))
                 {
                     var alreadyExited = CreateCloseAppResponse(
                         processExited: true,
@@ -757,6 +762,24 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         {
             Cleanup();
             trace?.Dispose();
+        }
+    }
+
+    private bool MatchesTrackedProcessIdentity(Process process)
+    {
+        if (_processIdentity is not { } expected)
+        {
+            return true;
+        }
+
+        try
+        {
+            return process.Id == expected.Pid &&
+                   process.StartTime.ToUniversalTime().ToFileTimeUtc() == expected.StartTimeFileTimeUtc;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+        {
+            return false;
         }
     }
 
@@ -8519,23 +8542,33 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         }
 
         var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
-        using var graphics = Graphics.FromImage(bitmap);
-        var hdc = graphics.GetHdc();
+        var captured = false;
         try
         {
-            if (!PrintWindow(hwnd, hdc, 0))
+            using var graphics = Graphics.FromImage(bitmap);
+            var hdc = graphics.GetHdc();
+            try
             {
-                LogScreenshotDebug("TryCaptureWindowWithPrintWindow: PrintWindow(0) returned false.");
-                bitmap.Dispose();
-                return null;
+                captured = PrintWindow(hwnd, hdc, 0);
+                if (!captured)
+                {
+                    LogScreenshotDebug("TryCaptureWindowWithPrintWindow: PrintWindow(0) returned false.");
+                }
+            }
+            finally
+            {
+                graphics.ReleaseHdc(hdc);
             }
         }
         finally
         {
-            graphics.ReleaseHdc(hdc);
+            if (!captured)
+            {
+                bitmap.Dispose();
+            }
         }
 
-        return bitmap;
+        return captured ? bitmap : null;
     }
 
     private static Bitmap? TryCaptureClientAreaWithPrintWindow(Window window)
@@ -8566,24 +8599,34 @@ public sealed partial class AutomationController : IDisposable, IAsyncDisposable
         }
 
         var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
-        using var graphics = Graphics.FromImage(bitmap);
-        var hdc = graphics.GetHdc();
+        var captured = false;
         try
         {
-            const uint PW_CLIENTONLY = 0x00000001;
-            if (!PrintWindow(hwnd, hdc, PW_CLIENTONLY))
+            using var graphics = Graphics.FromImage(bitmap);
+            var hdc = graphics.GetHdc();
+            try
             {
-                LogScreenshotDebug("TryCaptureClientAreaWithPrintWindow: PrintWindow(PW_CLIENTONLY) returned false.");
-                bitmap.Dispose();
-                return null;
+                const uint PW_CLIENTONLY = 0x00000001;
+                captured = PrintWindow(hwnd, hdc, PW_CLIENTONLY);
+                if (!captured)
+                {
+                    LogScreenshotDebug("TryCaptureClientAreaWithPrintWindow: PrintWindow(PW_CLIENTONLY) returned false.");
+                }
+            }
+            finally
+            {
+                graphics.ReleaseHdc(hdc);
             }
         }
         finally
         {
-            graphics.ReleaseHdc(hdc);
+            if (!captured)
+            {
+                bitmap.Dispose();
+            }
         }
 
-        return bitmap;
+        return captured ? bitmap : null;
     }
 
     private static void LogScreenshotDebug(string message)
