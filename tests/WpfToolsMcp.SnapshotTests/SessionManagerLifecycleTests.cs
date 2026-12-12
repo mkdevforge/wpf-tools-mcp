@@ -1,8 +1,6 @@
 using System.Diagnostics;
 using System.IO.Pipes;
-using System.Text.Json;
 using System.Threading;
-using WpfToolsMcp.AgentProtocol;
 using WpfToolsMcp.Automation;
 using WpfToolsMcp.Contracts;
 
@@ -48,54 +46,29 @@ public sealed class SessionManagerLifecycleTests
     [Test]
     public async Task List_sessions_reobserves_target_after_passive_backend_refresh()
     {
-        using var sessions = new SessionManager();
+        await using var sessions = new SessionManager();
         var markerPath = CreateMarkerPath();
         LaunchAppResponse? launch = null;
 
         try
         {
             launch = await LaunchLifecycleProbeAsync(sessions, markerPath);
-            var identity = ProcessTargetResolver.ResolveByPid(launch.Pid).Identity;
-            var pipeName = AgentPipeName.Compute(identity);
-            await using var server = new NamedPipeServerStream(
-                pipeName,
-                PipeDirection.InOut,
-                maxNumberOfServerInstances: 1,
-                PipeTransmissionMode.Byte,
-                PipeOptions.Asynchronous);
+            var (controller, _) = sessions.GetController(launch.SessionId);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
 
-            var acceptTask = server.WaitForConnectionAsync(timeout.Token);
-            var listTask = sessions.ListSessionsAsync(timeout.Token);
-            await acceptTask.WaitAsync(TimeSpan.FromSeconds(2));
+            // Hold the controller until the first observation has seen a live target
+            // and the passive refresh is waiting for exclusive access.
+            Task<ListSessionsResponse>? listTask = null;
+            await controller.RunExclusiveAsync(() =>
+            {
+                listTask = sessions.ListSessionsAsync(timeout.Token);
+                Assert.That(listTask.IsCompleted, Is.False);
+                KillProcessIfRunning(launch.Pid);
+                Assert.That(IsProcessAlive(launch.Pid), Is.False);
+                return Task.CompletedTask;
+            }, timeout.Token);
 
-            var pingRequest = await PipeProtocol.ReadAsync<AgentRequest>(server, timeout.Token);
-            Assert.That(pingRequest.Method, Is.EqualTo("ping"));
-            await PipeProtocol.WriteAsync(
-                server,
-                new AgentResponse(pingRequest.Id, Ok: true, Result: JsonSerializer.SerializeToNode("pong")),
-                timeout.Token);
-
-            var capabilitiesRequest = await PipeProtocol.ReadAsync<AgentRequest>(server, timeout.Token);
-            Assert.That(
-                capabilitiesRequest.Method,
-                Is.EqualTo(AgentProtocolCapabilities.GetCapabilitiesMethod));
-
-            KillProcessIfRunning(launch.Pid);
-            Assert.That(IsProcessAlive(launch.Pid), Is.False);
-
-            await PipeProtocol.WriteAsync(
-                server,
-                new AgentResponse(
-                    capabilitiesRequest.Id,
-                    Ok: true,
-                    Result: JsonSerializer.SerializeToNode(
-                        new AgentCapabilitiesResponse(
-                            AgentProtocolCapabilities.CurrentProtocolVersion,
-                            []))),
-                timeout.Token);
-
-            var listed = await listTask.WaitAsync(TimeSpan.FromSeconds(2));
+            var listed = await listTask!.WaitAsync(timeout.Token);
             var session = listed.Sessions.Single(item => item.SessionId == launch.SessionId);
             Assert.That(session.BackendCapabilities, Is.Empty);
             Assert.That(session.BackendCapabilityStates, Has.Count.EqualTo(2));
@@ -107,6 +80,56 @@ public sealed class SessionManagerLifecycleTests
                     Assert.That(capability.Failure?.Code, Is.EqualTo("target_exited"));
                     Assert.That(capability.Failure?.Stage, Is.EqualTo("target_shutdown"));
                 }
+            });
+        }
+        finally
+        {
+            if (launch is not null)
+            {
+                KillProcessIfRunning(launch.Pid);
+            }
+
+            DeleteFileBestEffort(markerPath);
+        }
+    }
+
+    [Test]
+    public async Task Passive_refresh_rejects_a_pipe_owned_by_another_process_before_sending_a_ping()
+    {
+        await using var sessions = new SessionManager();
+        var markerPath = CreateMarkerPath();
+        LaunchAppResponse? launch = null;
+
+        try
+        {
+            launch = await LaunchLifecycleProbeAsync(sessions, markerPath);
+            var identity = ProcessTargetResolver.ResolveByPid(launch.Pid).Identity;
+            await using var server = new NamedPipeServerStream(
+                AgentPipeName.Compute(identity),
+                PipeDirection.InOut,
+                maxNumberOfServerInstances: 1,
+                PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var acceptTask = server.WaitForConnectionAsync(timeout.Token);
+            var listTask = sessions.ListSessionsAsync(timeout.Token);
+
+            // Synchronous disposal on the caller's STA must not have to pump the
+            // context to release the controller lock after a rejected connection.
+            Assert.That(listTask.Wait(TimeSpan.FromSeconds(2)), Is.True);
+            await acceptTask;
+            Assert.That(await server.ReadAsync(new byte[1], timeout.Token), Is.Zero);
+
+            var listed = await listTask;
+            var session = listed.Sessions.Single(item => item.SessionId == launch.SessionId);
+            var wpf = session.BackendCapabilityStates!.Single(state => state.Backend == "wpf");
+            Assert.Multiple(() =>
+            {
+                Assert.That(session.BackendCapabilities, Is.EqualTo(new[] { "uia" }));
+                Assert.That(wpf.State, Is.EqualTo("unavailable"));
+                Assert.That(wpf.Failure?.Code, Is.EqualTo("agent_connection_failed"));
+                Assert.That(wpf.Failure?.Stage, Is.EqualTo("pipe_connection"));
+                Assert.That(wpf.Failure?.Retryable, Is.False);
             });
         }
         finally
