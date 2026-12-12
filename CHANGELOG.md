@@ -7,6 +7,9 @@ affect packaging, CI, licensing, or compatibility.
 
 ## [Unreleased]
 
+- Updated the bundled Snoop library and injectors from `76d3d78` to
+  [v6.2.0](https://github.com/snoopwpf/snoopwpf/releases/tag/v6.2.0) (`eee977b`).
+
 ## [0.1.0-preview.34] - 2026-12-10
 
 - Fixed `vm setup` and `vm check` on a Hyper-V VM. Since preview.32, both failed
