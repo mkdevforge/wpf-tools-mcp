@@ -2042,7 +2042,7 @@ public sealed partial class AutomationController
                 pipeName,
                 timeout: PassiveAgentConnectTimeout,
                 cancellationToken,
-                expectedServerPid: pid);
+                expectedServerPid: pid).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -2059,16 +2059,16 @@ public sealed partial class AutomationController
             connectedCapabilities = await VerifyAgentForAttachedProcessAsync(
                 connectClient,
                 pid,
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            await connectClient.DisposeAsync();
+            await connectClient.DisposeAsync().ConfigureAwait(false);
             throw;
         }
         catch (Exception ex)
         {
-            await connectClient.DisposeAsync();
+            await connectClient.DisposeAsync().ConfigureAwait(false);
             SetAutoAgentFailure(
                 FailureDiagnostics.CreateException(ex, FailureDiagnostics.Stages.Protocol));
             return null;
