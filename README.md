@@ -307,7 +307,7 @@ exception.
 
 Source builds need the .NET 8 and .NET 10 SDKs, PowerShell 7, and Visual Studio
 2022 or Build Tools with MSBuild, Desktop development with C++, and a Windows 10
-or 11 SDK. The Snoop submodule pins SDK 10.0.100 and allows later .NET 10 feature
+or 11 SDK. The Snoop submodule pins SDK 10.0.400 and allows later .NET 10 feature
 bands. The C++ toolchain builds its x86 and x64 injectors.
 
 ```powershell
