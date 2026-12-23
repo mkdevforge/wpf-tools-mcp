@@ -12,6 +12,8 @@ permissions:
 jobs:
   publish-nuget:
     runs-on: windows-latest
+    # A normal run takes less than 30 minutes. The GitHub default is 6 hours.
+    timeout-minutes: 60
     env:
       # Tag checkouts leave the Snoop submodule detached, which its GitVersion task cannot normalize.
       DisableGitVersionTask: "true"
@@ -44,7 +46,11 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: "github-hosted"
           WPF_TOOLS_MCP_RUN_UNHANDLED_CRASH_FIXTURE: "1"
-        run: dotnet test tests/WpfToolsMcp.SnapshotTests/WpfToolsMcp.SnapshotTests.csproj -c Release --no-restore
+        # If one test runs for 5 minutes, stop the test host, name the test, and fail the step.
+        run: >-
+          dotnet test tests/WpfToolsMcp.SnapshotTests/WpfToolsMcp.SnapshotTests.csproj
+          -c Release --no-restore
+          --blame-hang-timeout 5m --blame-hang-dump-type none
 
       - name: Pack
         run: dotnet pack src/WpfToolsMcp.Tool/WpfToolsMcp.Tool.csproj -c Release --no-build -o artifacts

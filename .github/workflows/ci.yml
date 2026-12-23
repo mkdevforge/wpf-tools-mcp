@@ -65,6 +65,8 @@ jobs:
     # succeeded and found only documentation.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: windows-latest
+    # A normal run takes less than 30 minutes. The GitHub default is 6 hours.
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -94,4 +96,8 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: "github-hosted"
           WPF_TOOLS_MCP_RUN_UNHANDLED_CRASH_FIXTURE: "1"
-        run: dotnet test tests/WpfToolsMcp.SnapshotTests/WpfToolsMcp.SnapshotTests.csproj -c Release --no-restore
+        # If one test runs for 5 minutes, stop the test host, name the test, and fail the step.
+        run: >-
+          dotnet test tests/WpfToolsMcp.SnapshotTests/WpfToolsMcp.SnapshotTests.csproj
+          -c Release --no-restore
+          --blame-hang-timeout 5m --blame-hang-dump-type none
